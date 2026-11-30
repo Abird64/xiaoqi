@@ -45,9 +45,6 @@ public final class SettingsActivity extends Activity {
     private Switch autoStartSwitch;
     private TextView testResult;
     private TextView currentSteps;
-    private TextView permissionStatus;
-    private TextView notificationStatus;
-    private TextView batteryStatus;
     private Button fetchTokenButton;
     private Button testButton;
     private boolean pendingStart;
@@ -112,7 +109,6 @@ public final class SettingsActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, 18));
         root.addView(buildConnectionCard());
         root.addView(buildSyncCard());
-        root.addView(buildPermissionCard());
         root.addView(buildDebugCard());
         root.addView(buildSaveArea());
         root.addView(buildFooter(), lp(ViewGroup.LayoutParams.MATCH_PARENT,
@@ -258,45 +254,6 @@ public final class SettingsActivity extends Activity {
         return sw;
     }
 
-    private View buildPermissionCard() {
-        LinearLayout card = Ui.card(this);
-        card.addView(Ui.sectionTitle(this, "权限与后台"));
-
-        permissionStatus = addRow(card, "身体活动权限");
-        notificationStatus = addRow(card, "通知权限");
-        batteryStatus = addRow(card, "电池优化");
-
-        LinearLayout buttons = Ui.row(this);
-        Button permissionButton = Ui.secondaryButton(this, "授予权限");
-        Button batteryButton = Ui.secondaryButton(this, "电池优化");
-        buttons.addView(permissionButton, new LinearLayout.LayoutParams(
-                0, Ui.dp(this, 44), 1f));
-        LinearLayout.LayoutParams batteryParams = new LinearLayout.LayoutParams(
-                0, Ui.dp(this, 44), 1f);
-        batteryParams.leftMargin = Ui.dp(this, 10);
-        buttons.addView(batteryButton, batteryParams);
-        card.addView(buttons, lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0, 10, 0, 0));
-
-        permissionButton.setOnClickListener(v -> {
-            if (!Permissions.hasActivityRecognition(this)) {
-                Permissions.requestStepPermissions(this);
-            } else if (!Permissions.hasNotifications(this)) {
-                Permissions.requestNotifications(this);
-            } else {
-                Permissions.openAppNotificationSettings(this);
-            }
-        });
-        batteryButton.setOnClickListener(v -> {
-            if (Permissions.isIgnoringBatteryOptimizations(this)) {
-                Toast.makeText(this, "已忽略电池优化", Toast.LENGTH_SHORT).show();
-            } else {
-                Permissions.requestIgnoreBatteryOptimizations(this);
-            }
-        });
-        return card;
-    }
-
     private View buildDebugCard() {
         LinearLayout card = Ui.card(this);
         card.addView(Ui.sectionTitle(this, "演示与排障"));
@@ -433,12 +390,7 @@ public final class SettingsActivity extends Activity {
         currentSteps.setText("今日 " + Format.steps(steps) + " 步（"
                 + Format.percent(steps, cfg.goalSteps()) + "）");
 
-        boolean permission = Permissions.hasActivityRecognition(this);
-        boolean notifications = Permissions.hasNotifications(this);
-        boolean battery = Permissions.isIgnoringBatteryOptimizations(this);
-        setStatus(permissionStatus, permission ? "已授权" : "未授权", permission);
-        setStatus(notificationStatus, notifications ? "已授权" : "未授权", notifications);
-        setStatus(batteryStatus, battery ? "已忽略（推荐）" : "受系统限制", battery);
+        // 权限已统一收口到「我的」页，这里只刷新步数显示。
     }
 
     private void setStatus(TextView view, String text, boolean ok) {

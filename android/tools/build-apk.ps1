@@ -94,15 +94,46 @@ function Invoke-Checked([string]$exe, [string[]]$arguments, [string]$what) {
 }
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+
+# aapt2（Windows 版）打不开含中文/非 ASCII 的路径，只会报
+# "failed to open directory: 系统找不到指定的文件"，很容易被误判成权限问题。
+# 这是 aapt2 自身限制：把 android 目录复制到纯英文路径再构建。
+if ($root -match "[^\x00-\x7F]") {
+    throw "构建路径含中文或非 ASCII 字符：$root`naapt2 无法打开这类路径。请把 android 目录复制到纯英文路径（例如 C:\xq\android）后再构建。"
+}
+
 $appDir = Join-Path $root "app"
 $srcDir = Join-Path $appDir "src\main"
 $buildDir = Join-Path $root "build"
 $distDir = if ($OutputDir) { $OutputDir } else { Join-Path $root "release" }
 $jdk = Find-Jdk
+# d8（build-tools 34.0.0 里的 R8 8.2.2-dev）碰到 JDK 21 编出来的 class 会在
+# 匿名内部类上抛 NPE（Cannot invoke "String.length()" because "<parameter1>" is null）。
+# JDK 17 没有这个问题，所以这里只警告、不阻断，方便你自己判断。
+$jdkVersion = (& (Join-Path $jdk "bin\javac.exe") -version 2>&1 | Out-String).Trim()
+if ($jdkVersion -match "^(javac )?(2[1-9]|[3-9][0-9])") {
+    Write-Host "  [警告] 当前 $jdkVersion：d8 在 JDK 21+ 下可能报内部 NPE，建议改用 JDK 17。" -ForegroundColor Yellow
+}
 $sdk = Find-Sdk
 $buildTools = Get-BuildTools $sdk
 $platform = Get-Platform $sdk
 $androidJar = Join-Path $platform "android.jar"
+
+# ---- 第三方库（app/libs/*.jar）----
+# 目前只有 ZXing core（扫码配对解码用）。刻意不用 zxing-android-embedded：
+# 它依赖 AppCompat，会把"零依赖、免 Gradle"的工程拖回 Gradle。
+# 约定：app/libs 下所有 jar 自动进 javac classpath 与 d8 输入，以后加库不用再改脚本。
+$libsDir = Join-Path $appDir "libs"
+$libJars = @()
+if (Test-Path $libsDir) {
+    $libJars = @(Get-ChildItem $libsDir -Filter *.jar -File |
+        ForEach-Object { $_.FullName })
+}
+$compileClasspath = if ($libJars.Count -gt 0) {
+    $androidJar + ";" + ($libJars -join ";")
+} else {
+    $androidJar
+}
 
 $env:JAVA_HOME = $jdk
 $env:PATH = (Join-Path $jdk "bin") + ";" + $env:PATH
@@ -118,6 +149,7 @@ Write-Host "  JDK         : $jdk"
 Write-Host "  SDK         : $sdk"
 Write-Host "  Build-tools : $buildTools"
 Write-Host "  Platform    : $platform"
+Write-Host "  Libs        : $(if ($libJars.Count -gt 0) { ($libJars | ForEach-Object { Split-Path $_ -Leaf }) -join ', ' } else { '（无）' })"
 Write-Host "  Version     : $VersionName ($VersionCode)"
 
 # ---- 清理中间产物（保留签名文件）----
@@ -171,7 +203,7 @@ $javaFiles += @(Get-ChildItem $genDir -Recurse -Filter *.java |
 Write-Host "  源文件：$($javaFiles.Count) 个"
 $classesDir = Join-Path $buildDir "classes"
 $javacArgs = @("--release", "11", "-encoding", "UTF-8",
-    "-classpath", $androidJar, "-d", $classesDir) + $javaFiles
+    "-classpath", $compileClasspath, "-d", $classesDir) + $javaFiles
 Invoke-Checked (Join-Path $jdk "bin\javac.exe") $javacArgs "javac"
 
 # ---- dex ----
@@ -179,7 +211,10 @@ Write-Step "d8 生成 classes.dex"
 $classFiles = @(Get-ChildItem $classesDir -Recurse -Filter *.class |
     ForEach-Object { $_.FullName })
 $dexDir = Join-Path $buildDir "dex"
-$d8Args = @("--lib", $androidJar, "--min-api", "26", "--output", $dexDir) + $classFiles
+# d8 支持 jar 作为输入：直接把第三方库和 class 文件一起 dex 化，
+# 否则运行时 NoClassDefFoundError: com/google/zxing/...
+$d8Inputs = $classFiles + $libJars
+$d8Args = @("--lib", $androidJar, "--min-api", "26", "--output", $dexDir) + $d8Inputs
 Invoke-Checked $d8 $d8Args "d8"
 $dexFile = Join-Path $dexDir "classes.dex"
 if (-not (Test-Path $dexFile)) { throw "d8 没有生成 classes.dex" }

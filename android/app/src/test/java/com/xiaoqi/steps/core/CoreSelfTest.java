@@ -1,5 +1,8 @@
 package com.xiaoqi.steps.core;
 
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.MultiFormatWriter;
+import com.google.zxing.common.BitMatrix;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
@@ -40,6 +43,8 @@ public final class CoreSelfTest {
         testNormalizeBaseUrl();
         testPayload();
         testMiniJson();
+        testPairPayload();
+        testQrRoundTrip();
         testHttpClient();
         testHttpErrors();
 
@@ -174,6 +179,81 @@ public final class CoreSelfTest {
         eq(null, MiniJson.stringField(json, "missing"), "缺失返回 null");
         eq("中文 \"引号\" \\ 反斜杠",
                 MiniJson.unescape(MiniJson.escape("中文 \"引号\" \\ 反斜杠")), "escape/unescape 往返");
+    }
+
+    private static void testPairPayload() {
+        PairPayload deep = PairPayload.parse(
+                "xiaoqi://pair?base=http%3A%2F%2F10.123.148.111%3A8000&token=tP0COULDMv8Rw3AeSaDk6w");
+        yes(deep.ok, "深链配对码可解析");
+        eq("http://10.123.148.111:8000", deep.base, "深链 base 做 URL 解码");
+        eq("tP0COULDMv8Rw3AeSaDk6w", deep.token, "深链 token 原样保留");
+
+        PairPayload json = PairPayload.parse(
+                "{\"v\":1,\"base\":\"http://192.168.1.5:8000\",\"token\":\"abc_D-1\"}");
+        yes(json.ok, "JSON 配对码可解析");
+        eq("http://192.168.1.5:8000", json.base, "JSON base");
+        eq("abc_D-1", json.token, "JSON token");
+
+        PairPayload plain = PairPayload.parse("xiaoqi://pair?base=10.1.1.1:8000&token=x");
+        yes(plain.ok, "缺协议头的地址也能补全");
+        eq("http://10.1.1.1:8000", plain.base, "自动补 http://");
+
+        PairPayload trailing = PairPayload.parse(
+                "xiaoqi://pair?base=http%3A%2F%2F10.1.1.1%3A8000%2F&token=x");
+        yes(trailing.ok, "尾部斜杠可容忍");
+        eq("http://10.1.1.1:8000", trailing.base, "尾部斜杠被去掉");
+
+        PairPayload bom = PairPayload.parse(
+                "\uFEFF  xiaoqi://pair?base=http%3A%2F%2F10.1.1.1%3A8000&token=x  ");
+        yes(bom.ok, "BOM 与首尾空白会被清掉");
+
+        no(PairPayload.parse("http://example.com/pair?base=x&token=y").ok,
+                "普通网址不是配对码");
+        no(PairPayload.parse("xiaoqi://pair?token=x").ok, "缺 base 被拒绝");
+        no(PairPayload.parse("xiaoqi://pair?base=http%3A%2F%2F10.1.1.1%3A8000").ok,
+                "缺 token 被拒绝");
+        no(PairPayload.parse(null).ok, "null 被拒绝");
+        no(PairPayload.parse("").ok, "空串被拒绝");
+
+        no(PairPayload.parse("xiaoqi://pair?base=http%3A%2F%2F127.0.0.1%3A8000&token=x").ok,
+                "127.0.0.1 被拒绝（手机连不到电脑自己）");
+        no(PairPayload.parse("xiaoqi://pair?base=http%3A%2F%2Flocalhost%3A8000&token=x").ok,
+                "localhost 被拒绝");
+
+        StringBuilder longToken = new StringBuilder();
+        for (int i = 0; i < PairPayload.MAX_TOKEN_LEN + 1; i++) {
+            longToken.append('a');
+        }
+        no(PairPayload.parse("xiaoqi://pair?base=http%3A%2F%2F10.1.1.1%3A8000&token="
+                + longToken).ok, "超长 token 被拒绝");
+
+        no(PairPayload.parse("xiaoqi://pair?base=http%3A%2F%2F10.1.1.1%3A8000"
+                + "&token=a%20b").ok, "含空格的 token 被拒绝");
+    }
+
+    private static void testQrRoundTrip() throws Exception {
+        String payload = "xiaoqi://pair?base=http://10.123.148.111:8000&token=TESTTOKEN123";
+        int size = 480;
+        BitMatrix matrix = new MultiFormatWriter().encode(
+                payload, BarcodeFormat.QR_CODE, size, size);
+        // 造一帧 NV21：Y 平面用黑白亮度填充，UV 平面留 0（解码只看 Y）
+        byte[] frame = new byte[size * size * 3 / 2];
+        for (int y = 0; y < size; y++) {
+            for (int x = 0; x < size; x++) {
+                frame[y * size + x] = matrix.get(x, y) ? (byte) 0x00 : (byte) 0xFF;
+            }
+        }
+        QrDecoder decoder = new QrDecoder();
+        String text = decoder.decodeNv21(frame, size, size);
+        yes(text != null && text.equals(payload), "NV21 帧能解回配对码原文");
+
+        boolean matched = PairPayload.parse(text == null ? "" : text).ok;
+        yes(matched, "解出的文本能通过 PairPayload 校验");
+
+        no(decoder.decodeNv21(new byte[size * size], size, size) != null,
+                "全黑帧不会误判出内容");
+        no(decoder.decodeNv21(null, size, size) != null, "null 帧安全返回 null");
+        no(decoder.decodeNv21(new byte[10], size, size) != null, "短帧安全返回 null");
     }
 
     private static void testHttpClient() throws Exception {

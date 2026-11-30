@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- 计步传感器（Android 10+ 运行时权限） -->
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
@@ -12,12 +13,28 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- 局域网 HTTP 上报 -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 扫码配对（ScanActivity 实时预览解码）；无相机设备也能安装，见下面 uses-feature -->
+    <uses-permission android:name="android.permission.CAMERA" />
     <!-- 引导用户把 App 加入电池优化白名单 -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 读取应用使用时长。这是「特殊权限（appop）」，代码里 requestPermissions() 弹不出来，
+         只能由用户在系统设置的「使用情况访问权限」里手动给小栖打勾。
+         tools:ignore 只是抑制 IDE 的 ProtectedPermissions 告警，不影响打包。 -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+    <!-- Android 11+ 的包可见性：允许把包名显示成应用名（微信/抖音…）。
+         本应用是侧载演示，不走应用商店，所以可以声明；上架时必须去掉。 -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
 
     <uses-feature android:name="android.hardware.sensor.stepcounter"
         android:required="false" />
     <uses-feature android:name="android.hardware.sensor.stepdetector"
+        android:required="false" />
+
+    <!-- required=false：没有相机的设备照常安装，点「扫码配对」时给明确提示而不是崩溃 -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus"
         android:required="false" />
 
     <application
@@ -50,6 +67,19 @@
             android:name=".SettingsActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
+
+        <!-- 权限管理独立页：从「我的」页入口进来，集中开关 5 项权限 -->
+        <activity
+            android:name=".PermissionsActivity"
+            android:exported="false"
+            android:label="权限管理" />
+
+        <!-- 扫码配对：竖屏锁定，简化相机方向换算 -->
+        <activity
+            android:name=".ScanActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@style/AppTheme" />
 
         <service
             android:name=".StepService"

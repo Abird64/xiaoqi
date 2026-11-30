@@ -16,8 +16,16 @@ $files = @(Get-ChildItem (Join-Path $root "app\src\main\java\com\xiaoqi\steps\co
     ForEach-Object { $_.FullName })
 $files += (Join-Path $root "app\src\test\java\com\xiaoqi\steps\core\CoreSelfTest.java")
 
-& $javac --release 11 -encoding UTF-8 -d $out $files
+# 第三方库（app/libs/*.jar）——QrDecoder 依赖 ZXing core，编译与运行都要带上
+$libsDir = Join-Path $root "app\libs"
+$libJars = @()
+if (Test-Path $libsDir) {
+    $libJars = @(Get-ChildItem $libsDir -Filter *.jar -File | ForEach-Object { $_.FullName })
+}
+$cp = if ($libJars.Count -gt 0) { (($libJars -join ";") + ";") } else { "" }
+
+& $javac --release 11 -encoding UTF-8 -cp $cp -d $out $files
 if ($LASTEXITCODE -ne 0) { throw "javac failed" }
 
-& $java "-Dfile.encoding=UTF-8" -cp $out com.xiaoqi.steps.core.CoreSelfTest
+& $java "-Dfile.encoding=UTF-8" -cp ($cp + $out) com.xiaoqi.steps.core.CoreSelfTest
 exit $LASTEXITCODE

@@ -1,6 +1,5 @@
 package com.xiaoqi.steps;
 
-import java.text.NumberFormat;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -15,13 +14,15 @@ public final class Format {
     private Format() {
     }
 
+    /**
+     * 步数一律用纯数字，不带千位分隔符。
+     * 首页大数字、目标行、概览、通知、设置页全部走这里，改一处即全局生效。
+     */
     public static String steps(long steps) {
         if (steps < 0L) {
             return "—";
         }
-        NumberFormat format = NumberFormat.getIntegerInstance(Locale.CHINA);
-        format.setGroupingUsed(true);
-        return format.format(steps);
+        return Long.toString(steps);
     }
 
     public static String percent(long today, int goal) {

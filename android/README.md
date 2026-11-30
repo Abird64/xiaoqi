@@ -123,6 +123,8 @@ X-Xiaoqi-Token: <配对令牌>
 ### 4. 配对与状态
 
 - 设置页可填地址/令牌、自动获取令牌、测试连接（只读 `/api/health` 与 `/api/state`，不写步数）；
+- **首页右上角扫码配对**：点图标 → 相机实时预览 → 识别成功后直接写入地址 + 令牌并自动重连
+  （二维码在电脑端 `/pair.html` 生成，内容就是下面这条深链；只依赖 ZXing core，无扫描 SDK）；
 - 「测试连接」会显示后端版本、在线前端数量、服务端已有步数；
 - 支持深链导入：
   `xiaoqi://pair?base=http://192.168.1.5:8000&token=xxx`
@@ -179,7 +181,7 @@ WebSocket /ws  →  frontend/src/live.js  →  steps.js 三态  →  房间 HUD 
 
 ### 已验证的离线构建（推荐）
 
-前置：**JDK 17**（或 21）+ **Android SDK platform 34 + build-tools 34.x**。
+前置：**JDK 17**（不要用 21，见下方环境坑）+ **Android SDK platform 34 + build-tools 34.x**。
 不需要 Gradle、不需要联网。
 
 ```powershell
@@ -197,6 +199,18 @@ release/BUILD-INFO.txt          # 版本、SHA256、证书指纹、工具链
 
 脚本会依次执行 `aapt2 compile/link → javac → d8 → zip classes.dex → zipalign →
 apksigner sign → verify → aapt2 dump badging`，并打印 APK 的 SHA256。
+
+两个实测过的环境坑（脚本已加提示）：
+
+1. **构建目录必须是纯英文路径**。Windows 版 `aapt2` 打不开含中文的目录，只会报
+   `failed to open directory: 系统找不到指定的文件`，看着像权限问题、其实是路径问题。
+   仓库若放在 `P:\小栖\...` 这类路径下，请把 `android/` 复制到 `C:\xq\android` 再构建。
+2. **用 JDK 17，不要用 JDK 21**。build-tools 34.0.0 的 d8（R8 8.2.2-dev）处理 JDK 21
+   编出的匿名内部类时会抛内部 NPE（`Cannot invoke "String.length()"`）。JDK 17 编同一份
+   代码正常。
+
+`app/libs/*.jar` 会被脚本自动收进 `javac -classpath` 与 `d8` 输入（扫码用的 ZXing core
+就是这样打进去的），新增库不用改脚本。
 
 ### Android Studio / Gradle
 
@@ -217,7 +231,7 @@ apksigner sign → verify → aapt2 dump badging`，并打印 APK 的 SHA256。
 > 联调脚本只用 Python 标准库，需要 **Python 3.10+**（本环境为 3.13.7）。
 
 ```powershell
-# 1) 纯 Java 核心：57 项
+# 1) 纯 Java 核心：82 项（含配对码解析与 NV21 二维码解码回环）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\test-core.ps1
 
 # 2) 独立联调后端：17 项（标准库）
@@ -234,7 +248,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\test-all.ps1
 
 | 套件 | 结果 | 覆盖 |
 |---|---|---|
-| `CoreSelfTest` | **57 passed / 0 failed** | 日切、重启、断流、防跳变、降级计步器、URL 归一化、JSON、HTTP 200/400/401、探测接口 |
+| `CoreSelfTest` | **82 passed / 0 failed** | 日切、重启、断流、防跳变、降级计步器、URL 归一化、JSON、HTTP 200/400/401、探测接口、配对码校验、NV21 解码回环 |
 | `DevServerTest` | **17 passed / 0 failed** | 令牌、幂等、只前进不回退、history、reset、面板 |
 | `IntegrationTest` | **24 passed / 0 failed** | 真实 `PhoneIngest`、`source=android-app`、`device_id`、WS 广播、400/401、日期重置 |
 | APK 构建 | **OK** | v2/v3 签名校验、manifest 权限/服务类型、dex 类、R.java |

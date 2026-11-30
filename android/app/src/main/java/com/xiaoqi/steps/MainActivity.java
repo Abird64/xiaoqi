@@ -6,10 +6,17 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.TextPaint;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.MetricAffectingSpan;
+import android.text.style.RelativeSizeSpan;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
@@ -17,6 +24,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -38,6 +46,13 @@ public final class MainActivity extends Activity {
     private static final int BANNER_CONFIG = 2;
     private static final int BANNER_START = 3;
     private static final int BANNER_NOTIFICATION = 4;
+    /** 首页右上角扫码入口的请求码 */
+    private static final int REQUEST_SCAN = 1001;
+    /** 大数字字号上下限：先按 58sp 排，放不下再逐级缩小，保证位数再多也完整 */
+    private static final float NUMBER_MAX_SP = 58f;
+    private static final float NUMBER_MIN_SP = 24f;
+    /** 数字的可用宽度（dp），约等于圆环内径，留出左右呼吸空间 */
+    private static final int NUMBER_AVAILABLE_DP = 200;
 
     private AppConfig cfg;
     private StepRepository repository;
@@ -66,6 +81,23 @@ public final class MainActivity extends Activity {
     private TextView statNotification;
     private TextView statBattery;
 
+    // ---- 底部标签栏与三个页面 ----
+    private static final int PAGE_STEPS = 0;
+    private static final int PAGE_USAGE = 1;
+    private static final int PAGE_PROFILE = 2;
+
+    private FrameLayout pageHost;
+    private View stepsPageView;
+    private UsagePage usagePage;
+    private ProfilePage profilePage;
+    private ImageView tabStepsIcon;
+    private ImageView tabUsageIcon;
+    private ImageView tabProfileIcon;
+    private TextView tabStepsLabel;
+    private TextView tabUsageLabel;
+    private TextView tabProfileLabel;
+    private int currentPage = PAGE_STEPS;
+
     private LinearLayout banner;
     private TextView bannerTitle;
     private TextView bannerText;
@@ -91,7 +123,7 @@ public final class MainActivity extends Activity {
         worker = Executors.newSingleThreadExecutor();
         handler = new Handler(Looper.getMainLooper());
         handleDeepLink(getIntent());
-        setContentView(buildUi());
+        setContentView(buildShell());
         refresh(true);
     }
 
@@ -101,6 +133,13 @@ public final class MainActivity extends Activity {
         registerReceiver();
         refresh(firstRefresh);
         firstRefresh = false;
+        // 从系统设置页回来时 onResume 会再走一次：当前页强制重查，
+        // 尤其是刚在「我的」页给「使用情况访问」打完勾，切回使用情况页就能看到数据。
+        if (currentPage == PAGE_USAGE) {
+            usagePage.refresh(true);
+        } else if (currentPage == PAGE_PROFILE) {
+            profilePage.refresh();
+        }
         startIfNeeded();
         requestSyncIfStale();
         handler.removeCallbacks(ticker);
@@ -142,11 +181,70 @@ public final class MainActivity extends Activity {
         }
     }
 
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_SCAN || data == null) {
+            return;
+        }
+        if (resultCode != RESULT_OK) {
+            String error = data.getStringExtra(ScanActivity.EXTRA_ERROR);
+            if (error != null && !error.isEmpty()) {
+                Toast.makeText(this, error, Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
+        String base = data.getStringExtra(ScanActivity.EXTRA_BASE);
+        String token = data.getStringExtra(ScanActivity.EXTRA_TOKEN);
+        if (base == null || token == null || base.isEmpty() || token.isEmpty()) {
+            return;
+        }
+        cfg.saveConnection(base, token);
+        if (cfg.isConfigured()) {
+            cfg.setServiceRequested(true);
+        }
+        Toast.makeText(this, "已扫入：" + base, Toast.LENGTH_SHORT).show();
+        refresh(true);
+        startIfNeeded();
+    }
+
     // ------------------------------------------------------------------
     // UI
     // ------------------------------------------------------------------
 
-    private View buildUi() {
+    /**
+     * 外壳：上面是页面区（占满剩余高度），下面是固定标签栏。
+     *
+     * <p>三页都塞在同一个 FrameLayout 里，用 Visibility 切换，不重建 Activity
+     * ——这样切页不会丢状态，后台的 StepService 也完全不受影响。
+     */
+    private View buildShell() {
+        LinearLayout shell = Ui.column(this);
+        shell.setBackgroundColor(Ui.BG);
+
+        pageHost = new FrameLayout(this);
+        shell.addView(pageHost, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        stepsPageView = buildStepsPage();
+        usagePage = new UsagePage(this, worker, handler);
+        profilePage = new ProfilePage(this);
+        pageHost.addView(stepsPageView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        pageHost.addView(usagePage.view(), new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        pageHost.addView(profilePage.view(), new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        shell.addView(buildBottomBar(), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 62)));
+
+        showPage(PAGE_STEPS);
+        return shell;
+    }
+
+    /** 第 1 页：步数（原来的首页内容整块搬过来）。 */
+    private View buildStepsPage() {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setBackgroundColor(Ui.BG);
@@ -155,6 +253,81 @@ public final class MainActivity extends Activity {
                 new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT));
         return scroll;
+    }
+
+    private View buildBottomBar() {
+        LinearLayout bar = Ui.row(this);
+        bar.setBackground(Ui.rounded(0xFF121820, 0, this));
+        bar.setPadding(Ui.dp(this, 4), Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 8));
+
+        Tab steps = addTab(bar, R.drawable.ic_tab_steps, "步数", PAGE_STEPS);
+        Tab usage = addTab(bar, R.drawable.ic_tab_usage, "使用情况", PAGE_USAGE);
+        Tab profile = addTab(bar, R.drawable.ic_tab_profile, "我的", PAGE_PROFILE);
+
+        tabStepsIcon = steps.icon;
+        tabStepsLabel = steps.label;
+        tabUsageIcon = usage.icon;
+        tabUsageLabel = usage.label;
+        tabProfileIcon = profile.icon;
+        tabProfileLabel = profile.label;
+        return bar;
+    }
+
+    private Tab addTab(LinearLayout bar, int iconRes, String label, int page) {
+        LinearLayout tab = Ui.column(this);
+        tab.setGravity(Gravity.CENTER);
+        tab.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconRes);
+        icon.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(this, 22), Ui.dp(this, 22)));
+        tab.addView(icon);
+
+        TextView text = Ui.text(this, label, 11, Ui.DIM_2,
+                Typeface.BOLD, "sans-serif-medium");
+        text.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        textParams.topMargin = Ui.dp(this, 3);
+        tab.addView(text, textParams);
+
+        tab.setOnClickListener(v -> showPage(page));
+        bar.addView(tab, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        return new Tab(icon, text);
+    }
+
+    private void showPage(int page) {
+        currentPage = page;
+        stepsPageView.setVisibility(page == PAGE_STEPS ? View.VISIBLE : View.GONE);
+        usagePage.view().setVisibility(page == PAGE_USAGE ? View.VISIBLE : View.GONE);
+        profilePage.view().setVisibility(page == PAGE_PROFILE ? View.VISIBLE : View.GONE);
+
+        tintTab(tabStepsIcon, tabStepsLabel, page == PAGE_STEPS);
+        tintTab(tabUsageIcon, tabUsageLabel, page == PAGE_USAGE);
+        tintTab(tabProfileIcon, tabProfileLabel, page == PAGE_PROFILE);
+
+        if (page == PAGE_USAGE) {
+            usagePage.refresh(false);
+        } else if (page == PAGE_PROFILE) {
+            profilePage.refresh();
+        }
+    }
+
+    private void tintTab(ImageView icon, TextView label, boolean selected) {
+        int color = selected ? Ui.GREEN : Ui.DIM_2;
+        icon.setColorFilter(color);
+        label.setTextColor(color);
+    }
+
+    private static final class Tab {
+        final ImageView icon;
+        final TextView label;
+
+        Tab(ImageView icon, TextView label) {
+            this.icon = icon;
+            this.label = label;
+        }
     }
 
     private View buildContent() {
@@ -198,7 +371,25 @@ public final class MainActivity extends Activity {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         servicePill = Ui.pill(this, "检查中", Ui.DIM, 0xFF232B35);
         header.addView(servicePill);
+
+        // 右上角扫码入口：扫电脑上的配对码，自动写入地址 + 令牌
+        ScanIconView scanIcon = new ScanIconView(this);
+        scanIcon.setOnClickListener(v -> openScanner());
+        LinearLayout.LayoutParams scanLp = new LinearLayout.LayoutParams(
+                Ui.dp(this, 42), Ui.dp(this, 42));
+        scanLp.leftMargin = Ui.dp(this, 10);
+        header.addView(scanIcon, scanLp);
+        header.setGravity(Gravity.CENTER_VERTICAL);
         return header;
+    }
+
+    private void openScanner() {
+        if (!getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+            Toast.makeText(this, "这台设备没有相机，请在设置页手动填写", Toast.LENGTH_SHORT).show();
+            startActivity(new Intent(this, SettingsActivity.class));
+            return;
+        }
+        startActivityForResult(new Intent(this, ScanActivity.class), REQUEST_SCAN);
     }
 
     private View buildHero() {
@@ -222,29 +413,41 @@ public final class MainActivity extends Activity {
 
         LinearLayout center = Ui.column(this);
         center.setGravity(Gravity.CENTER_HORIZONTAL);
+        center.setClipChildren(false);
 
         TextView label = Ui.text(this, "今日步数", 12, Ui.DIM,
                 Typeface.BOLD, "sans-serif-medium");
         label.setLetterSpacing(0.18f);
-        center.addView(label);
+        label.setGravity(Gravity.CENTER);
+        // 竖向 LinearLayout 的默认子布局宽度是 MATCH_PARENT，会把这行字拉到整列宽
+        // 并左对齐（压到圆环左侧）。必须显式给 WRAP_CONTENT 才会居中。
+        center.addView(label, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        LinearLayout numberRow = Ui.row(this);
-        numberRow.setGravity(Gravity.CENTER);
+        // 数字与单位放进同一个 TextView：整段一起测量、一起缩放、一起居中，
+        // 单行显示，字号在 fitStepNumber() 里按可用宽度自适应，任何位数都不会被裁掉。
         stepNumber = Ui.bigNumber(this, "0");
-        numberRow.addView(stepNumber);
-        TextView unit = Ui.text(this, "步", 14, Ui.DIM);
-        unit.setPadding(Ui.dp(this, 6), 0, 0, Ui.dp(this, 8));
-        unit.setGravity(Gravity.BOTTOM);
-        numberRow.addView(unit);
-        center.addView(numberRow);
+        stepNumber.setSingleLine(true);
+        stepNumber.setGravity(Gravity.CENTER);
+        stepNumber.setIncludeFontPadding(false);
+        stepNumber.setLineSpacing(0f, 1f);
+        center.addView(stepNumber, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        goalLine = Ui.text(this, "目标 8,000 步 · 0%", 12, Ui.DIM);
+        goalLine = Ui.text(this, "目标 8000 步 · 0%", 12, Ui.DIM);
+        goalLine.setGravity(Gravity.CENTER);
         center.addView(goalLine, lp(ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, 4, 0, 0));
 
-        ringBox.addView(center, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        FrameLayout.LayoutParams centerParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        centerParams.leftMargin = Ui.dp(this, 26);
+        centerParams.rightMargin = Ui.dp(this, 26);
+        ringBox.addView(center, centerParams);
+        ringBox.setClipChildren(false);
         hero.addView(ringBox);
 
         syncPill = Ui.pill(this, "● 待配置", Ui.AMBER, 0xFF2A2318);
@@ -391,6 +594,57 @@ public final class MainActivity extends Activity {
         return params;
     }
 
+    /** 数字 + 小一号的“步”，作为一整段文字排版，保证一起缩放、一起居中。 */
+    private CharSequence stepText(String digits) {
+        SpannableStringBuilder sb = new SpannableStringBuilder(digits);
+        int start = sb.length();
+        sb.append(" 步");
+        sb.setSpan(new RelativeSizeSpan(0.30f), start, sb.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        sb.setSpan(new ForegroundColorSpan(Ui.DIM), start, sb.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        // 单位整段抬高，贴住数字底部，而不是与大数字共用基线往下掉
+        sb.setSpan(new BaselineShiftSpan(Ui.dp(this, 7)), start, sb.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return sb;
+    }
+
+    /** 只改基线、不改字号/宽度的 span。 */
+    private static final class BaselineShiftSpan extends MetricAffectingSpan {
+        private final float shiftPx;
+
+        BaselineShiftSpan(float shiftPx) {
+            this.shiftPx = shiftPx;
+        }
+
+        @Override
+        public void updateDrawState(TextPaint paint) {
+            paint.baselineShift += (int) shiftPx;
+        }
+
+        @Override
+        public void updateMeasureState(TextPaint paint) {
+            paint.baselineShift += (int) shiftPx;
+        }
+    }
+
+    /** 按可用宽度自适应字号：位数变多时缩小字号而不是裁掉数字。 */
+    private void fitStepNumber(String digits) {
+        CharSequence text = stepText(digits);
+        int available = Ui.dp(this, NUMBER_AVAILABLE_DP);
+        float scaledDensity = getResources().getDisplayMetrics().scaledDensity;
+        TextPaint paint = new TextPaint(stepNumber.getPaint());
+        float size = NUMBER_MAX_SP;
+        paint.setTextSize(size * scaledDensity);
+        while (size > NUMBER_MIN_SP
+                && paint.measureText(text, 0, text.length()) > available) {
+            size -= 1f;
+            paint.setTextSize(size * scaledDensity);
+        }
+        stepNumber.setTextSize(size);
+        stepNumber.setText(text);
+    }
+
     // ------------------------------------------------------------------
     // 状态刷新
     // ------------------------------------------------------------------
@@ -403,7 +657,7 @@ public final class MainActivity extends Activity {
 
         ring.setProgress(percent / 100f, animate);
         ring.setContentDescription("今日 " + steps + " 步，目标 " + goal + " 步");
-        stepNumber.setText(Format.steps(steps));
+        fitStepNumber(Format.steps(steps));
         goalLine.setText("目标 " + Format.steps(goal) + " 步 · " + Format.percent(steps, goal));
 
         boolean permission = Permissions.hasActivityRecognition(this);
