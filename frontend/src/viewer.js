@@ -26,6 +26,15 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
+/**
+ * 默认机位（单一真相源：main.js 的 VIEWS.default 也引用这里）。
+ * 口径与 README 的 ?az/?el/?dist 一致；target 是视线落点。
+ */
+export const DEFAULT_CAM = {
+  target: [-2.2, 1.0, -1.6],
+  azimuth: 50, elevation: 12, distance: 7.9,
+};
+
 export function createViewer(canvas, { azimuth, elevation, distance } = {}) {
   // fov 42：基准图的构图是「近一点、广一点」，50 会把房间压小、边缘拉出畸变
   const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
@@ -41,14 +50,12 @@ export function createViewer(canvas, { azimuth, elevation, distance } = {}) {
   //   几何依据（验算）：机位在 (+x,+z) 时，x=-3 那面墙必然落画面左、z=-3 那面墙必然落画面右。
   //   所以实体墙开 x=-3、窗墙开 z=-3（见 room.js「布局定稿」）。
   //   参考图构图：实体墙占左 1/3（椭圆镜+挂历）、整面窗占右 2/3、桌椅在中段、地板占下部、吊灯在桌面上方。
-  //   从 6 组候选里选定这一组（关键点 6/6 入画 + 镜子与桌面占比最接近参考图）。
-  const DEFAULT_CAM = {
-    position: [3.0, 1.8, 1.8],
-    target: [-2.2, 1.0, -1.6],
-  };
+  //   2026-12-07 复审：原 az≈57° 时视线与显示器共线，伙伴的脸被屏幕正挡
+  //   （核心角色第一眼看不见）。az=50° 往侧面偏 7° 后显示器退到伙伴右侧，
+  //   基准构图（左墙 1/3 + 窗 2/3）不受影响。机位口径与 README ?az/?el/?dist 一致。
   controls.target.set(...DEFAULT_CAM.target);
-  camera.position.set(...DEFAULT_CAM.position);
-  camera.lookAt(...DEFAULT_CAM.target);
+  applyOrbit(camera, controls.target, DEFAULT_CAM);
+  camera.lookAt(controls.target);
   if (azimuth !== undefined || elevation !== undefined || distance !== undefined) {
     applyOrbit(camera, controls.target, { azimuth, elevation, distance });
   }

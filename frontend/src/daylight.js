@@ -1,0 +1,147 @@
+/**
+ * 昼夜光照 —— 界面原型 §二「右墙落地窗：昼夜光线 + 外部景观」（UC-02 房间氛围）
+ * owner: A（张鹏）
+ *
+ * 输入「一天内的分钟数」，对一组关键帧做线性插值，一次性写入：
+ *   - 场景背景色（scene.background，与窗外天色衔接）
+ *   - 五盏灯的强度/颜色（hemi / fill / ambient / 吊灯 point+spot / 窗外 sky）
+ *   - 吊灯辉光 sprite 透明度（夜里灯是主角）
+ *   - renderer.toneMappingExposure（夜压暗一档）
+ *   - 窗外城市贴图（day / dusk / night 三张，离散切换）
+ *
+ * 只调强度与颜色、不动灯位：位置一动影子乱跳，房间立刻不像同一个房间。
+ * 正午关键帧 = 现有基准值（XQ-009 视觉精修定稿的那组），白天画面不变。
+ */
+import * as THREE from 'three';
+
+/** 关键帧：t=分钟数（0–1440）。首尾相接（0 与 1440 同值）保证跨零点插值连续。 */
+const KEYS = [
+  {
+    t: 0, // 深夜
+    bg: '#0c1420', hemi: 0.16, fill: 0.06, amb: 0.10, sky: 0.05, lamp: 1.0,
+    hemiSky: '#1c2a44', fillC: '#8fa3c8', skyC: '#3a4a70', expo: 1.0,
+    glow: 1.0, city: 'night',
+  },
+  {
+    t: 330, // 5:30 黎明前
+    bg: '#1a2436', hemi: 0.26, fill: 0.10, amb: 0.14, sky: 0.12, lamp: 0.9,
+    hemiSky: '#2a3854', fillC: '#98a4c4', skyC: '#5a6a90', expo: 1.04,
+    glow: 0.9, city: 'night',
+  },
+  {
+    t: 390, // 6:30 日出：暖橙低色温从窗进来
+    bg: '#7e6a62', hemi: 0.5, fill: 0.3, amb: 0.2, sky: 0.55, lamp: 0.5,
+    hemiSky: '#9a7a68', fillC: '#ffc890', skyC: '#e8905a', expo: 1.1,
+    glow: 0.5, city: 'dusk',
+  },
+  {
+    t: 540, // 9:00 早晨过渡到白天
+    bg: '#8fa5bd', hemi: 0.72, fill: 0.58, amb: 0.3, sky: 0.85, lamp: 0.22,
+    hemiSky: '#7e94b0', fillC: '#fff2e2', skyC: '#8fb2d8', expo: 1.13,
+    glow: 0.3, city: 'day',
+  },
+  {
+    t: 720, // 12:00 正午 = 基准值（XQ-009 定稿，白天观感不变）
+    bg: '#8fa5bd', hemi: 0.85, fill: 0.75, amb: 0.35, sky: 1.0, lamp: 0.18,
+    hemiSky: '#8fa5bd', fillC: '#fff2e2', skyC: '#9ab6d8', expo: 1.15,
+    glow: 0.25, city: 'day',
+  },
+  {
+    t: 1020, // 17:00 下午偏暖
+    bg: '#93a0b4', hemi: 0.72, fill: 0.6, amb: 0.3, sky: 0.85, lamp: 0.25,
+    hemiSky: '#8a94a8', fillC: '#ffedd2', skyC: '#9ab0cc', expo: 1.12,
+    glow: 0.3, city: 'day',
+  },
+  {
+    t: 1125, // 18:45 黄昏晚霞
+    bg: '#8a6a70', hemi: 0.5, fill: 0.32, amb: 0.22, sky: 0.6, lamp: 0.55,
+    hemiSky: '#8a6a74', fillC: '#ffc49a', skyC: '#e08050', expo: 1.1,
+    glow: 0.55, city: 'dusk',
+  },
+  {
+    t: 1230, // 20:30 入夜
+    bg: '#26324a', hemi: 0.28, fill: 0.12, amb: 0.14, sky: 0.15, lamp: 0.92,
+    hemiSky: '#2a3a58', fillC: '#9ab0d0', skyC: '#48587a', expo: 1.02,
+    glow: 0.92, city: 'night',
+  },
+  {
+    t: 1440, // 24:00 回到深夜（与 t=0 相同，跨零点连续）
+    bg: '#0c1420', hemi: 0.16, fill: 0.06, amb: 0.10, sky: 0.05, lamp: 1.0,
+    hemiSky: '#1c2a44', fillC: '#8fa3c8', skyC: '#3a4a70', expo: 1.0,
+    glow: 1.0, city: 'night',
+  },
+];
+
+const cA = new THREE.Color();
+const cB = new THREE.Color();
+
+/** 分钟数 → 区间 [a, b] 与插值系数 k（0-1440 环形） */
+function bracket(minute) {
+  const t = ((minute % 1440) + 1440) % 1440;
+  for (let i = 1; i < KEYS.length; i++) {
+    if (t <= KEYS[i].t) return [KEYS[i - 1], KEYS[i], (t - KEYS[i - 1].t) / (KEYS[i].t - KEYS[i - 1].t)];
+  }
+  return [KEYS[0], KEYS[1], 0];
+}
+
+export function createDaylight(scene, renderer) {
+  const byName = (name) => scene.getObjectByName(name);
+  const refs = {
+    hemi: byName('light-hemi'),
+    fill: byName('light-fill-top'),
+    amb: byName('light-ambient'),
+    lampPoint: byName('light-lamp'),
+    lampSpot: byName('light-spot'),
+    sky: byName('light-sky'),
+    glow: byName('lamp-glow'),
+    city: byName('window-city'),
+  };
+
+  // 正午基准强度（room.js buildLights 的定稿值）—— lamp 关键帧是该基准的倍率
+  const LAMP_BASE = { point: 20, spot: 26 };
+  let lastCity = null;
+
+  return {
+    /** 把一天内的分钟数写进灯光/背景/窗景。渲染循环每帧调用，成本可忽略。 */
+    apply(minute) {
+      const [a, b, k] = bracket(minute);
+      const lerp = (x, y) => x + (y - x) * k;
+      const lerpC = (hexA, hexB, target) => {
+        cA.set(hexA);
+        cB.set(hexB);
+        target.copy(cA).lerp(cB, k);
+      };
+
+      // 背景与天空色（scene.background 与窗外 city 贴图的天色衔接）
+      lerpC(a.bg, b.bg, scene.background);
+
+      const r = refs;
+      if (r.hemi) r.hemi.intensity = lerp(a.hemi, b.hemi);
+      if (r.fill) {
+        r.fill.intensity = lerp(a.fill, b.fill);
+        lerpC(a.fillC, b.fillC, r.fill.color);
+      }
+      if (r.amb) r.amb.intensity = lerp(a.amb, b.amb);
+      if (r.sky) {
+        r.sky.intensity = lerp(a.sky, b.sky);
+        lerpC(a.skyC, b.skyC, r.sky.color);
+      }
+      if (r.hemi && r.hemi.color) lerpC(a.hemiSky, b.hemiSky, r.hemi.color);
+      if (r.lampPoint) r.lampPoint.intensity = LAMP_BASE.point * lerp(a.lamp, b.lamp);
+      if (r.lampSpot) r.lampSpot.intensity = LAMP_BASE.spot * lerp(a.lamp, b.lamp);
+      if (r.glow) r.glow.material.opacity = 0.78 * lerp(a.glow, b.glow);
+      if (renderer) renderer.toneMappingExposure = lerp(a.expo, b.expo);
+
+      // 窗景贴图：离散三段，过渡段过半即切（贴图无法渐变，避免闪烁）
+      const cityName = k < 0.5 ? a.city : b.city;
+      if (r.city && cityName !== lastCity) {
+        const tex = r.city.userData.cityTextures?.[cityName];
+        if (tex) {
+          r.city.material.map = tex;
+          r.city.material.needsUpdate = true;
+          lastCity = cityName;
+        }
+      }
+    },
+  };
+}

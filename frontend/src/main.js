@@ -26,12 +26,15 @@ import './style.css';
 import { NAME } from './scene/materials.js';
 import { createRoom } from './scene/room.js';
 import { createPartner, PARTNER_STATES } from './scene/partner.js';
-import { createViewer } from './viewer.js';
+import { createViewer, DEFAULT_CAM } from './viewer.js';
 import { createHud } from './hud.js';
 import { createCalendarFace } from './scene/calendarFace.js';
 import { createLive } from './live.js';
 import { setupStudio } from './studio.js';
 import { describePhone } from './steps.js';
+import { createInteract } from './interact.js';
+import { createDaylight } from './daylight.js';
+import { createScreenPanel } from './screen-panel.js';
 
 const params = new URLSearchParams(location.search);
 // 数值型 URL 参数：缺省 / 非数字 → undefined（沿用默认机位）
@@ -91,8 +94,11 @@ if (calendarGroup) calendarGroup.add(calendarFace.mesh);
 const initialState = params.get('state') || 'upright';
 const hud = createHud({
   onTool: handleTool,
+  onCalibrate: handleCalibrate,
   initialState,
-  showToolbar: params.get('hud') !== '0',
+  // 演示工具条降级为调试辅助（界面原型原则二：入口 = 物件，不是胶囊按钮）。
+  // 默认隐藏；?hud=1 显式打开（验收/调试用）。
+  showToolbar: params.get('hud') === '1',
 });
 hud.setState(initialState);
 partner.setState(initialState);
@@ -209,12 +215,26 @@ window.addEventListener('pagehide', () => live?.close());
 // XQ-009 演示工具条：镜头快捷跳转 + 物件高亮
 // ============================================================
 
+/** 球面机位 → 直角坐标，与 viewer.applyOrbit 同一套公式（Spherical(radius, phi, theta)） */
+function orbitPos({ target, azimuth, elevation, distance }) {
+  const spherical = new THREE.Spherical(
+    distance,
+    THREE.MathUtils.degToRad(90 - elevation),
+    THREE.MathUtils.degToRad(azimuth),
+  );
+  return new THREE.Vector3(...target)
+    .add(new THREE.Vector3().setFromSpherical(spherical))
+    .toArray();
+}
+
 /**
  * 工具条是**演示辅助层**（可逆假设 A-2）：帮演示人快速到达某个物件，
  * 功能入口本身仍是「点物件」（界面原型原则二）。各机位按 room.js 布局估算。
  */
 const VIEWS = {
-  default:  { pos: [3.0, 1.8, 1.8],   tgt: [-1.8, 0.95, -1.45] },   // 房间总览
+  // default 的唯一真相源在 viewer.js DEFAULT_CAM（az/el/dist 口径），
+  // 此前两处独立硬编码且 target 不一致，轮换视角切回 default 会跳机位。
+  default:  { pos: orbitPos(DEFAULT_CAM), tgt: [...DEFAULT_CAM.target] },  // 房间总览
   desk:     { pos: [0.6, 1.45, -0.6], tgt: [-1.5, 0.85, -1.45] }, // 桌面近景
   chair:    { pos: [0.1, 1.35, -0.5], tgt: [-2.06, 0.8, -1.45] }, // 椅位小怪兽特写
   monitor:  { pos: [-0.3, 1.25, -1.45], tgt: [-1.30, 1.12, -1.45] }, // 显示器（屏面朝 -x）
@@ -275,6 +295,7 @@ function handleTool(tool) {
     viewIdx = (viewIdx + 1) % VIEW_CYCLE.length;
     const v = VIEWS[VIEW_CYCLE[viewIdx]];
     viewer.flyTo(v.pos, v.tgt);
+    currentView = VIEW_CYCLE[viewIdx]; // 与点物件/拉远共用同一份机位跟踪
     hud.showToast(`视角方式 → ${VIEW_CYCLE[viewIdx]}`);
     return;
   }
@@ -282,6 +303,7 @@ function handleTool(tool) {
   if (!m) return;
   const v = VIEWS[m.view];
   viewer.flyTo(v.pos, v.tgt);
+  currentView = m.view;
   // 飞行约 850ms 后镜头到位，此时点亮目标物件
   setTimeout(() => pulse(m.target), 850);
   hud.showToast(tool === 'calendar' ? calendarToast() : m.toast);
@@ -308,6 +330,8 @@ renderer.setAnimationLoop((timestamp) => {
   const dt = Math.min(timer.getDelta(), 0.1); // 切标签页回来时 dt 会很大，钳一下防止姿态瞬间跳到位
   partner.update(dt);
   viewer.update();
+  daylight.apply(currentDayMinutes());
+  screenPanel.update();
   hud.tick();
   renderer.render(scene, viewer.camera);
 });
@@ -321,17 +345,124 @@ if (import.meta.env.DEV) {
 
 
 // ---- 挂载小栖 3D 资产与场景工作室 (Studio) ----
-// 默认开启，支持多物件变换、缩放、旋转、动作测试与一键导出
-setupStudio({
-  scene,
-  viewer,
-  partner,
-  room,
-  onSave: (config) => {
-    console.log('[Studio] 保存最新场景配置:', config);
+// 开发者工具（多物件变换/导出 scene-layout.json），**默认隐藏**：
+// 界面原型原则二「入口 = 物件」，演示画面里不该挂着编辑面板。
+// ?studio=1 显式打开（调布局时用）。
+if (params.get('studio') === '1') {
+  setupStudio({
+    scene,
+    viewer,
+    partner,
+    room,
+    onSave: (config) => {
+      console.log('[Studio] 保存最新场景配置:', config);
+    }
+  });
+}
+
+
+// ============================================================
+// 物件点击交互（界面原型原则二「入口 = 物件」；导航 = 镜头推近/拉远）
+// ============================================================
+const screenPanel = createScreenPanel({ camera: viewer.camera, renderer });
+const screenMesh = room.getObjectByName(NAME.screen);
+
+/** 物件 → 动作：推近机位 + 高亮 + 浮卡/屏内窗/提示（对齐界面原型 §二 物件×功能表） */
+const PICK_ACTIONS = {
+  mug: { view: 'mug', target: 'mug', toast: '水杯 · 喝水计数接口待协议增补（UC-03）' },
+  monitor: { view: 'monitor', target: 'monitor', panel: 'computer' },
+  calendar: { view: 'calendar', target: 'calendar', toast: 'calendar' },
+  mirror: { view: 'mirror', target: 'mirror', card: 'calibrate' },
+  'web-camera': { view: 'camera', target: 'web-camera', card: 'privacy' },
+};
+
+/** 当前机位名；工具条 / 点物件 / 拉远 都经 goView 更新（空白点击据此判断要不要拉远） */
+let currentView = 'default';
+
+function goView(name) {
+  const v = VIEWS[name];
+  if (!v) return;
+  viewer.flyTo(v.pos, v.tgt);
+  currentView = name;
+}
+
+/** 拉远回房间 + 收起所有浮层（界面原型：点空白 / Esc = 拉远） */
+function pullBack() {
+  screenPanel.close();
+  hud.hideCard();
+  goView('default');
+}
+
+async function refreshCalibrateState() {
+  try {
+    const s = await fetch('/api/state').then((r) => r.json());
+    hud.setCalibrateState(
+      s.capabilities_ready?.calibrated
+        ? '已校准（换座位/换摄像头后可重置）'
+        : '未校准（重置后保持端坐重新采样）'
+    );
+  } catch {
+    hud.setCalibrateState('后端未连接，无法读取校准状态');
   }
+}
+
+/** 镜子卡「重新校准」：POST /api/calibration/reset（后端真实端点） */
+async function handleCalibrate() {
+  hud.setCalibrateState('已发送重置 · 保持端坐，系统将重新采样…');
+  try {
+    const resp = await fetch('/api/calibration/reset', { method: 'POST' }).then((r) => r.json());
+    hud.setCalibrateState(resp.ok ? '基准已清空 · 保持端坐，等待重新采样' : '重置失败（后端返回异常）');
+  } catch {
+    hud.setCalibrateState('后端未连接，重置失败');
+  }
+}
+
+createInteract(canvas, {
+  camera: viewer.camera,
+  scene,
+  onPick(name) {
+    const action = PICK_ACTIONS[name];
+    if (!action) {
+      pullBack();
+      return;
+    }
+    if (action.view) goView(action.view);
+    if (action.panel === 'computer') {
+      screenPanel.open(screenMesh);
+    } else if (action.card) {
+      hud.showCard(action.card);
+      if (action.card === 'calibrate') refreshCalibrateState();
+    }
+    if (action.toast === 'calendar') hud.showToast(calendarToast());
+    else if (action.toast) hud.showToast(action.toast);
+    // 物件高亮脉冲在镜头到位后点亮（与工具条 handleTool 同款节奏）
+    if (action.target) {
+      setTimeout(() => pulse(action.target), 850);
+    }
+  },
+  onBlank() {
+    if (currentView !== 'default') pullBack();
+  },
 });
 
+// Esc：拉远回房间 + 收起浮层（与 HUD 的 Esc 恢复隐形并存，互不干扰）
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') pullBack();
+});
+
+// ---- 昼夜光照（界面原型：落地窗「昼夜光线 + 外部景观」）----
+// 默认跟系统真实时间；?time=HH:MM 固定时刻（成片取晚霞/夜景用，是环境状态不是数据造假）。
+const daylight = createDaylight(scene, renderer);
+const timeParam = /^(\d{1,2}):(\d{2})$/.exec(params.get('time') || '');
+const fixedMinutes = timeParam
+  ? Math.min(23, Number(timeParam[1])) * 60 + Number(timeParam[2])
+  : null;
+
+function currentDayMinutes() {
+  if (fixedMinutes !== null) return fixedMinutes;
+  const now = new Date();
+  return now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
+}
 
 // ============================================================
 // 后端 WebSocket 实时姿态驱动（XQ-004 闭环链路）
@@ -392,5 +523,6 @@ function scheduleReconnect() {
   }, 3000);
 }
 
-// 启动 WebSocket 监听
-connectWs();
+// 启动 WebSocket 监听。?live=0 是纯离线演示：不连 WS，姿态停在 ?state= 初值
+//（此前无条件连接，服务端推送会覆盖初值，README 承诺的离线模式失效）。
+if (liveEnabled) connectWs();

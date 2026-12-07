@@ -95,12 +95,18 @@ function buildWindow() {
   // 一张大 plane 取代 XQ-003 的「单色天 + 6 块纯色矩形」；
   // MeshBasicMaterial（自表现，不受房间灯光影响——窗外是另一个光源世界）。
   // 1024×640 ≈ 窗 4.8m×3m 的 1.6 宽高比，不变形。
+  // 昼/黄昏/夜三张贴图一次生成存在 userData，daylight.js 按时段换 map。
   const city = new THREE.Mesh(
     new THREE.PlaneGeometry(W, H),
     new THREE.MeshBasicMaterial({ map: makeCityTexture() })
   );
   city.name = 'window-city';
   city.position.set(X_MID, H / 2, -0.05);
+  city.userData.cityTextures = {
+    day: city.material.map,
+    dusk: makeCityTexture({ phase: 'dusk' }),
+    night: makeCityTexture({ phase: 'night' }),
+  };
   group.add(city);
 
   // 窗框：上下横梁 + 上部气窗分隔 + 两根竖梃（参考图是两扇大窗 + 气窗）
