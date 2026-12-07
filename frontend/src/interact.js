@@ -19,20 +19,33 @@ import * as THREE from 'three';
  */
 const PICKABLE = new Set(['mug', 'monitor', 'calendar', 'mirror', 'web-camera']);
 
+/** 射线只进这 5 组的子树：全场景 raycast 会扫到 28MB 蒙皮伙伴
+ *  （SkinnedMesh 射线要逐顶点骨骼采样），拖视角时每 80ms 一次 = 掉帧源。 */
+function collectPickTargets(scene) {
+  const targets = [];
+  for (const name of PICKABLE) {
+    const obj = scene.getObjectByName(name);
+    if (obj) targets.push(obj);
+  }
+  return targets;
+}
+
 export function createInteract(canvas, { camera, scene, onPick, onBlank } = {}) {
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
+  let targets = collectPickTargets(scene);
   let downX = 0;
   let downY = 0;
   let lastHover = 0;
 
   function pickAt(clientX, clientY) {
+    if (!targets.length) targets = collectPickTargets(scene); // room 晚于本模块建好时兜底
     const rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
     pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(pointer, camera);
-    const hits = raycaster.intersectObjects(scene.children, true);
+    const hits = raycaster.intersectObjects(targets, true);
     for (const hit of hits) {
       let o = hit.object;
       while (o) {

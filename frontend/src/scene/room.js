@@ -846,7 +846,11 @@ function buildLights() {
   const point = new THREE.PointLight(PALETTE.lampWarm, 20, 7.5, 2);
   point.name = 'light-lamp';
   point.position.set(...lampPos);
-  point.castShadow = true;
+  // 不投影：PointLight 阴影是 6 面 cubemap，每帧多 6 次场景 pass（蒙皮模型
+  // CPU 蒙皮计算 ×6）。桌区影子由下方 spot（1 面）承担，视觉几乎无差。
+  // 这是 2026-12-07 转动视角卡顿排查的主削减项：每帧 655 万 tris 中约 3/4
+  // 来自阴影 pass。
+  point.castShadow = false;
   point.shadow.mapSize.set(512, 512);
   point.shadow.bias = -0.003;
   point.shadow.normalBias = 0.02;
