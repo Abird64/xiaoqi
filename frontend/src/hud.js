@@ -31,7 +31,7 @@ const TOOLS = [
   ['monitor', '监视'], ['camera', '相机'],
 ];
 
-export function createHud({ onTool, initialState = 'upright', showToolbar = true } = {}) {
+export function createHud({ onTool, onCalibrate, initialState = 'upright', showToolbar = true } = {}) {
   const root = document.createElement('div');
   root.className = 'hud';
 
@@ -61,6 +61,27 @@ export function createHud({ onTool, initialState = 'upright', showToolbar = true
     </div>
     <div class="hud-fps" data-hud="fps">-- FPS</div>
     <div class="hud-toast" data-hud="toast" role="status"></div>
+
+    <!-- 物件浮卡（界面原型：相机=隐私快捷卡，镜子=校准入口；轻量浮层，不是页面） -->
+    <div class="hud-card" data-hud="card-privacy" hidden>
+      <header>小相机 · 摄像头状态（UC-10）</header>
+      <ul>
+        <li>摄像头画面：<b>不落盘 · 不上传</b></li>
+        <li>姿态：仅关键点数值，不存图像</li>
+        <li>前台应用：仅名称 + 使用时长</li>
+      </ul>
+      <p class="hud-card-note">明细在电脑屏 ·「隐私」标签（点显示器）</p>
+    </div>
+    <div class="hud-card" data-hud="card-calibrate" hidden>
+      <header>镜子 · 坐姿校准（UC-07）</header>
+      <p class="hud-card-state" data-hud="calibrate-state">读取校准状态…</p>
+      <div class="hud-card-actions">
+        <button type="button" class="hud-card-btn" data-hud="calibrate-btn">重新校准</button>
+        <button type="button" class="hud-card-btn hud-card-btn-ghost" data-hud="card-close">关闭</button>
+      </div>
+      <p class="hud-card-note">重置后保持端坐，系统将重新采样基准</p>
+    </div>
+
     <button class="hud-restore" type="button" data-hud="restore" hidden>显示界面</button>
   `;
   document.body.appendChild(root);
@@ -78,11 +99,23 @@ export function createHud({ onTool, initialState = 'upright', showToolbar = true
   const fpsEl = root.querySelector('[data-hud="fps"]');
   const toastEl = root.querySelector('[data-hud="toast"]');
   const restoreEl = root.querySelector('[data-hud="restore"]');
+  const privacyCardEl = root.querySelector('[data-hud="card-privacy"]');
+  const calibrateCardEl = root.querySelector('[data-hud="card-calibrate"]');
+  const calibrateStateEl = root.querySelector('[data-hud="calibrate-state"]');
+  const calibrateBtnEl = root.querySelector('[data-hud="calibrate-btn"]');
+  const cardCloseEl = root.querySelector('[data-hud="card-close"]');
+
+  calibrateBtnEl.addEventListener('click', () => {
+    if (typeof onCalibrate === 'function') onCalibrate();
+  });
+  cardCloseEl.addEventListener('click', () => hideCard());
 
   if (!showToolbar) toolbarEl.hidden = true;
 
   // 步数卡的上次渲染签名：rel time 每 10s 重算，签名不变就别碰 DOM
   let stepsSignature = '';
+  // 伙伴状态卡的上次键：同值重入（hello 快照 + state 增量都带同一状态）不闪光
+  let lastStateKey = null;
 
   // ---- 工具条：点击 → onTool(id)。按钮只做镜头快捷跳转，不承载业务入口 ----
   toolbarEl.addEventListener('click', (e) => {
@@ -112,14 +145,51 @@ export function createHud({ onTool, initialState = 'upright', showToolbar = true
     }
   }
 
+  // ---- 数据回流一闪：卡片边框/底色短暂点亮后复原（CSS .hud-flash）。
+  //      目的：录屏与 AC-07 实测里能看见「刚刚来了一条数据」，60s 一轮的
+  //      抽检结果尤其需要；同值重复调用由各 setter 去重，不会连闪。 ----
+  const flashTimers = new Map();
+  function flashCard(el) {
+    if (!el) return;
+    el.classList.remove('hud-flash');
+    void el.offsetWidth; // 重启动画（同类名重入时 CSS 动画不会自己重放）
+    el.classList.add('hud-flash');
+    clearTimeout(flashTimers.get(el));
+    flashTimers.set(el, setTimeout(() => el.classList.remove('hud-flash'), 650));
+  }
+
   const FPS_WINDOW_MS = 500;
   let frames = 0;
   let windowStart = performance.now();
   let firstWindow = true; // 首个窗口必然含着色器编译，不采信
 
+  // ---- 物件浮卡：同一时刻至多一张（隐私卡 / 校准卡互斥）----
+  let openCard = null;
+
+  function hideCard() {
+    if (!openCard) return;
+    openCard.hidden = true;
+    openCard = null;
+  }
+
   return {
+    /** 物件浮卡开关（'privacy' | 'calibrate' | null） */
+    showCard(kind) {
+      hideCard();
+      openCard = kind === 'privacy' ? privacyCardEl
+        : kind === 'calibrate' ? calibrateCardEl
+        : null;
+      if (openCard) openCard.hidden = false;
+    },
+    hideCard,
+    /** 校准卡状态行文字（main.js 轮询 /api/state 后回填） */
+    setCalibrateState(text) {
+      calibrateStateEl.textContent = text;
+    },
     /** 更新伙伴状态：传枚举键（upright/slouch/...）；非枚举键时按原文显示 */
     setState(key) {
+      if (key === lastStateKey) return; // 同值重入不闪不碰 DOM
+      lastStateKey = key;
       const s = STATE_MAP[key];
       if (s) {
         stateEl.textContent = s.text;
@@ -128,6 +198,7 @@ export function createHud({ onTool, initialState = 'upright', showToolbar = true
         stateEl.textContent = key || '—';
         dotEl.className = 'hud-dot is-idle';
       }
+      flashCard(partnerEl);
     },
     /** 是否已连上数据源（XQ-006 接 WS 后调用；当前只切样式类） */
     setConnected(connected) {
@@ -159,6 +230,7 @@ export function createHud({ onTool, initialState = 'upright', showToolbar = true
       checkEl.dataset.tone = s ? s.tone : 'idle';
       checkValueEl.textContent = `${hms} · ${s ? s.text : r.state} · ${pct}`;
       checkEl.title = r.reason_text || '';
+      flashCard(checkEl); // 60s 一轮的结果回流必须可见（AC-07 实测观测点）
     },
     /**
      * 今日步数三态（XQ-006）。只吃 steps.js 算好的展示字段：
@@ -175,6 +247,7 @@ export function createHud({ onTool, initialState = 'upright', showToolbar = true
       stepsValueEl.textContent = v.value || '无数据';
       stepsUnitEl.textContent = v.value ? v.unit || '' : '';
       stepsNoteEl.textContent = v.note || '';
+      flashCard(stepsEl); // 签名去重后到这里必是内容真变了
     },
     showToast,
     setStealth,

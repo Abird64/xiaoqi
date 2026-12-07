@@ -207,6 +207,8 @@ body {
   border-radius: 50%;
   background: var(--hud-idle);
   flex: none;
+  /* 颜色随 tone 渐变：setState 瞬间切换时 dot 不跳变 */
+  transition: background-color 0.3s, box-shadow 0.3s;
 }
 
 .hud-dot.is-ok {
@@ -248,6 +250,23 @@ body {
 /* 已连数据源：状态点轻呼吸（XQ-006 接 WS 后由 setConnected(true) 触发） */
 .hud-partner.is-live .hud-dot {
   animation: hud-pulse 2s ease-in-out infinite;
+}
+
+/* 数据回流一闪：setState / setSitting / setSteps 新值到达时由 JS 加 .hud-flash，
+   650ms 后移除。让录屏与实测里「刚刚发生了一次更新」可见。 */
+.hud-flash {
+  animation: hud-flash 0.65s ease-out;
+}
+
+@keyframes hud-flash {
+  0% {
+    border-color: rgba(255, 217, 160, 0.9);
+    background-color: rgba(255, 217, 160, 0.18);
+  }
+  100% {
+    border-color: var(--hud-border);
+    background-color: var(--hud-bg);
+  }
 }
 
 @keyframes hud-pulse {
@@ -313,4 +332,277 @@ body {
 
 .hud-restore[hidden] {
   display: none;
+}
+
+/* ---- 物件浮卡（相机=隐私、镜子=校准；轻量浮层贴屏幕中下，不挡左下三卡） ---- */
+.hud-card {
+  position: absolute;
+  left: 50%;
+  bottom: 130px;
+  transform: translateX(-50%);
+  min-width: 300px;
+  max-width: 380px;
+  padding: 12px 16px 12px;
+  border-radius: 12px;
+  background: var(--hud-bg);
+  border: 1px solid var(--hud-border);
+  backdrop-filter: blur(8px);
+  pointer-events: auto;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.hud-card[hidden] {
+  display: none;
+}
+
+.hud-card header {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--hud-warm);
+  margin-bottom: 6px;
+}
+
+.hud-card ul {
+  margin: 0;
+  padding-left: 1.2em;
+  color: var(--hud-fg);
+}
+
+.hud-card-state {
+  margin: 2px 0 8px;
+  color: var(--hud-fg);
+}
+
+.hud-card-actions {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.hud-card-btn {
+  pointer-events: auto;
+  border: 1px solid var(--hud-border);
+  background: rgba(255, 217, 160, 0.16);
+  color: var(--hud-fg);
+  font-family: inherit;
+  font-size: 12px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.hud-card-btn:hover {
+  background: rgba(255, 217, 160, 0.3);
+}
+
+.hud-card-btn-ghost {
+  background: transparent;
+}
+
+.hud-card-note {
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: var(--hud-dim);
+}
+
+/* 隐形态下浮卡一并藏 */
+.hud.is-stealth .hud-card {
+  display: none;
+}
+
+/* ---- 电脑屏 · 屏内应用窗（贴显示器屏幕区域，几何由 screen-panel.js 每帧投影） ---- */
+.screen-panel {
+  position: fixed;
+  inset: 0;
+  z-index: 9; /* HUD(10) 之下：浮卡/toast 不被屏窗盖住 */
+  pointer-events: none;
+}
+
+.screen-panel[hidden] {
+  display: none;
+}
+
+.screen-window {
+  position: absolute;
+  pointer-events: auto; /* 只有屏形区域内可交互 */
+  overflow: hidden;
+  background: #101318;
+  color: var(--hud-fg);
+  font-family: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+  font-size: clamp(8px, 1.35vw, 13px);
+  line-height: 1.5;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.85), 0 0 18px rgba(110, 168, 220, 0.18);
+  display: flex;
+  flex-direction: column;
+}
+
+.screen-titlebar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  background: rgba(111, 168, 220, 0.10);
+  border-bottom: 1px solid var(--hud-border);
+  flex: none;
+}
+
+.screen-title {
+  font-weight: 600;
+  color: var(--hud-info);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.screen-tabs {
+  display: flex;
+  gap: 2px;
+  flex: 1;
+  overflow-x: auto;
+}
+
+.screen-tabs button {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--hud-dim);
+  font-family: inherit;
+  font-size: 1em;
+  padding: 1px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.screen-tabs button.is-active {
+  background: rgba(111, 168, 220, 0.18);
+  border-color: var(--hud-border);
+  color: var(--hud-fg);
+}
+
+.screen-close {
+  border: none;
+  background: transparent;
+  color: var(--hud-dim);
+  font-size: 1em;
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.screen-close:hover {
+  color: var(--hud-fg);
+}
+
+.screen-body {
+  padding: 8px 12px;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+}
+
+.screen-body p {
+  margin: 4px 0;
+}
+
+.sp-lead {
+  color: var(--hud-fg);
+}
+
+.sp-loading,
+.sp-note {
+  color: var(--hud-dim);
+  font-size: 0.92em;
+}
+
+.sp-error {
+  color: var(--hud-warn);
+}
+
+.sp-steps {
+  margin: 4px 0 8px;
+  padding-left: 1.4em;
+}
+
+.sp-steps code,
+.sp-lead code {
+  background: rgba(255, 255, 255, 0.07);
+  padding: 0 4px;
+  border-radius: 3px;
+}
+
+.screen-body a {
+  color: var(--hud-info);
+}
+
+.sp-token {
+  margin: 4px 0;
+  padding: 6px 10px;
+  background: rgba(255, 217, 160, 0.08);
+  border: 1px solid var(--hud-border);
+  border-radius: 6px;
+  color: var(--hud-warm);
+  letter-spacing: 0.06em;
+  overflow-x: auto;
+}
+
+.sp-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.sp-table td,
+.sp-table th {
+  padding: 3px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  text-align: left;
+  vertical-align: top;
+}
+
+.sp-k {
+  color: var(--hud-dim);
+  white-space: nowrap;
+}
+
+.sp-v {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.sp-note {
+  font-size: 0.9em;
+}
+
+.sp-privacy {
+  margin: 4px 0 10px;
+  padding-left: 1.4em;
+}
+
+.sp-btn {
+  border: 1px solid var(--hud-border);
+  background: rgba(111, 168, 220, 0.14);
+  color: var(--hud-fg);
+  font-family: inherit;
+  font-size: 0.95em;
+  padding: 4px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.sp-btn:hover {
+  background: rgba(111, 168, 220, 0.26);
+}
+
+.sp-file {
+  margin: 6px 0;
+  color: var(--hud-dim);
+}
+
+.sp-result {
+  margin: 6px 0;
+  padding: 6px 10px;
+  background: rgba(0, 0, 0, 0.35);
+  border-radius: 6px;
+  white-space: pre-wrap;
+  min-height: 2.6em;
 }
