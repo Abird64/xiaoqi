@@ -67,6 +67,7 @@ const viewer = createViewer(canvas, {
   azimuth: num('az'),
   elevation: num('el'),
   distance: num('dist'),
+  free: params.get('free') === '1', // 解除视角扇区锁（调试/取证用）
 });
 
 // ---- 房间 ----

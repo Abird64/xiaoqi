@@ -35,7 +35,7 @@ export const DEFAULT_CAM = {
   azimuth: 50, elevation: 12, distance: 7.9,
 };
 
-export function createViewer(canvas, { azimuth, elevation, distance } = {}) {
+export function createViewer(canvas, { azimuth, elevation, distance, free } = {}) {
   // fov 42：基准图的构图是「近一点、广一点」，50 会把房间压小、边缘拉出畸变
   const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
 
@@ -43,8 +43,20 @@ export function createViewer(canvas, { azimuth, elevation, distance } = {}) {
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
   controls.minDistance = 1.2;
-  controls.maxDistance = 14;
-  controls.maxPolarAngle = Math.PI / 2 - 0.05; // 视线不低于地平线
+  controls.maxDistance = 10;
+  controls.minPolarAngle = THREE.MathUtils.degToRad(60);  // 别飞到头顶俯视（el ≤30°）
+  controls.maxPolarAngle = THREE.MathUtils.degToRad(85);  // 视线不低于近地平线（el ≥5°）
+
+  // ── 视角扇区锁（2026-12-07 张鹏：别让用户转到房间外看到虚空背景）──
+  // 方位角锁在 [+40°, +135°]：覆盖默认机位（50°）与全部物件推近机位
+  // （desk/chair ≈112-113°、calendar ≈109°、mug ≈129°、monitor/camera 90°、
+  // mirror ≈75°）——clamp 会破坏越界机位，所以下界不能 >40、上界不能 <129。
+  // 扇区内从任何方位看都是房间敞口面，绕不到对侧剖面 + 虚空背景。
+  // ?free=1 解除（调试/取证用，README 有记录）。
+  if (!free) {
+    controls.minAzimuthAngle = THREE.MathUtils.degToRad(40);
+    controls.maxAzimuthAngle = THREE.MathUtils.degToRad(135);
+  }
 
   // ── 机位：站在 (+x,+z) 墙角外侧，日历墙在左、窗墙在右 ──
   //   几何依据（验算）：机位在 (+x,+z) 时，x=-3 那面墙必然落画面左、z=-3 那面墙必然落画面右。
