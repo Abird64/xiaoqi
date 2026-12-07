@@ -218,8 +218,8 @@ const CITY_PHASES = {
 
 export function makeCityTexture({ phase = 'day' } = {}) {
   const P = CITY_PHASES[phase] || CITY_PHASES.day;
-  const W = 1024;
-  const H = 640; // 窗 4.8m×3m ≈ 1.6 aspect，与玻璃区匹配
+  const W = 1280;
+  const H = 640; // 窗 6m×3m = 2:1（2026-12-07 窗铺满整面墙），213px/m 与旧版同密度
   const [canvas, ctx] = makeCanvas(W, H);
   const rand = mulberry32(20261013);
 

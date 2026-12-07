@@ -114,17 +114,18 @@ function buildWindow() {
   group.position.set(0, 0, WALL);
 
   const H = ROOM.wallHeight;
-  // 窗铺 x ∈ [-3, 1.8]：+x 那侧是敞口，留空当机位。
-  // 铺到 x=+3 时竖梃杵在镜头旁边，画面被黑柱穿一道（XQ-003 踩过）。
+  // 窗铺满整面墙 x ∈ [-3, +3]（2026-12-07 密封补齐：此前 +x 侧留 1.2m 敞口，
+  // 露出背景色像破洞）。XQ-003 的坑仍在：右缘**不加竖梃**（当年竖梃杵在
+  // 镜头旁把画面穿一道），只在 x=0.75 补一根匀距梃保持窗格节奏。
   const X_BACK = -ROOM.size / 2;
-  const X_FRONT = 1.8;
+  const X_FRONT = ROOM.size / 2;
   const W = X_FRONT - X_BACK;
   const X_MID = (X_FRONT + X_BACK) / 2;
 
   // G3：城市景观贴图（天空渐变 + 3 层楼群，远浅近深大气透视）。
   // 一张大 plane 取代 XQ-003 的「单色天 + 6 块纯色矩形」；
   // MeshBasicMaterial（自表现，不受房间灯光影响——窗外是另一个光源世界）。
-  // 1024×640 ≈ 窗 4.8m×3m 的 1.6 宽高比，不变形。
+  // 1280×640 = 窗 6m×3m 的 2:1 宽高比，不变形（213px/m 与旧 4.8m 版同密度）。
   // 昼/黄昏/夜三张贴图一次生成存在 userData，daylight.js 按时段换 map。
   const city = new THREE.Mesh(
     new THREE.PlaneGeometry(W, H),
@@ -153,8 +154,10 @@ function buildWindow() {
   addFrame(`${NAME.windowFrame}-beam-bottom`, W, BAR, BAR / 2, X_MID);
   addFrame(`${NAME.windowFrame}-beam-mid`, W, BAR * 0.8, H * 0.68, X_MID);
   addFrame(`${NAME.windowFrame}-post-l`, BAR, H, H / 2, X_BACK + BAR / 2);
-  addFrame(`${NAME.windowFrame}-post-r`, BAR, H, H / 2, X_FRONT - BAR / 2);
+  // 右缘竖梃当年杵在镜头旁（XQ-003），不恢复；x=0.75 补一根匀距梃，
+  // 窗格分段 [-3,-1.5] [ -1.5,0.75 ] [0.75,+3]，节奏均匀且不穿画面。
   addFrame(`${NAME.windowFrame}-post-mid`, BAR * 0.8, H, H / 2, X_MID - 0.9);
+  addFrame(`${NAME.windowFrame}-post-mid-r`, BAR * 0.8, H, H / 2, 0.75);
 
   return group;
 }
