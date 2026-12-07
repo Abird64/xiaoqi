@@ -83,6 +83,8 @@ export const NAME = {
   ceiling: 'ceiling',
   wallBack: 'wall-back',
   wallLeft: 'wall-left',
+  wallRight: 'wall-right',
+  wallFront: 'wall-front',
   window: 'window',
   windowFrame: 'window-frame',
   desk: 'desk',

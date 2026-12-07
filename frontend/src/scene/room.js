@@ -63,13 +63,43 @@ function buildFloor() {
 /** x = -3 → 实体墙：镜子 + 日历本挂这面 */
 function buildSolidWall() {
   // G1：暖米白底 + 菱形网格暗纹（textures.js，repeat 3×3 → 12 纹样周期/墙）
+  // side 用默认 FrontSide（法线朝房内）：房间六面密封后，从房外拖拽视角时
+  // 靠近镜头的墙是背面 → 被 GPU 剔除 → 永远透视进房间（剖面图式）；
+  // DoubleSide 会把外墙渲染出来挡视线，所以不能开。
   const wall = new THREE.Mesh(
     new THREE.PlaneGeometry(ROOM.size, ROOM.wallHeight),
-    clay(0xffffff, { roughness: 0.9, map: makeWallpaperTexture(), side: THREE.DoubleSide })
+    clay(0xffffff, { roughness: 0.9, map: makeWallpaperTexture() })
   );
   wall.name = NAME.wallLeft;
   wall.position.set(WALL, ROOM.wallHeight / 2, 0);
   wall.rotation.y = Math.PI / 2;
+  wall.receiveShadow = true;
+  return wall;
+}
+
+// 右墙（x = +3）与前墙（z = +3）：补齐六面（2026-12-07 密封）。同壁纸、
+// 同 FrontSide 单面——默认机位（+x,+z 外侧）看它们是背面，自动剔除，
+// 画面与只建三面时完全一致；拖到对侧则看到完整内面。
+function buildWallRight() {
+  const wall = new THREE.Mesh(
+    new THREE.PlaneGeometry(ROOM.size, ROOM.wallHeight),
+    clay(0xffffff, { roughness: 0.9, map: makeWallpaperTexture() })
+  );
+  wall.name = NAME.wallRight;
+  wall.position.set(-WALL, ROOM.wallHeight / 2, 0);
+  wall.rotation.y = -Math.PI / 2; // 法线朝 -x（房内）
+  wall.receiveShadow = true;
+  return wall;
+}
+
+function buildWallFront() {
+  const wall = new THREE.Mesh(
+    new THREE.PlaneGeometry(ROOM.size, ROOM.wallHeight),
+    clay(0xffffff, { roughness: 0.9, map: makeWallpaperTexture() })
+  );
+  wall.name = NAME.wallFront;
+  wall.position.set(0, ROOM.wallHeight / 2, -WALL);
+  wall.rotation.y = Math.PI; // 法线朝 -z（房内）
   wall.receiveShadow = true;
   return wall;
 }
@@ -773,6 +803,18 @@ function buildSkirting() {
   along.name = 'skirting-solid-wall';
   along.position.set(WALL + T / 2, H / 2, 0);
   group.add(along);
+
+  // 右墙与前墙的踢脚线（2026-12-07 密封补齐；窗墙是落地玻璃没有踢脚线）
+  const right = along.clone();
+  right.name = 'skirting-wall-right';
+  right.position.set(-WALL - T / 2, H / 2, 0);
+  group.add(right);
+
+  const front = along.clone();
+  front.name = 'skirting-wall-front';
+  front.rotation.y = Math.PI / 2; // 长轴转沿 x
+  front.position.set(0, H / 2, -WALL - T / 2);
+  group.add(front);
   return group;
 }
 
@@ -867,6 +909,8 @@ export function createRoom({ grid = true } = {}) {
   room.add(buildFloor());
   room.add(buildCeiling());
   room.add(buildSolidWall());   // x = -3：镜子 + 日历（画面左）
+  room.add(buildWallRight());   // x = +3：密封右墙（房外视角自动剔除）
+  room.add(buildWallFront());   // z = +3：密封前墙（同上，机位侧）
   room.add(buildWindow());       // z = -3：整面落地窗（画面右）
   room.add(buildSkirting());
 
