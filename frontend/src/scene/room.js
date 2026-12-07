@@ -129,8 +129,11 @@ function buildWindow() {
   // 昼/黄昏/夜三张贴图一次生成存在 userData，daylight.js 按时段换 map。
   const city = new THREE.Mesh(
     new THREE.PlaneGeometry(W, H),
-    new THREE.MeshBasicMaterial({ map: makeCityTexture() })
+    new THREE.MeshBasicMaterial({ map: makeCityTexture(), side: THREE.DoubleSide })
   );
+  // DoubleSide：视角扇区锁到 az135° 时相机仍会绕到窗墙外侧（物件机位
+  // 本身就在房内上空，位置锁不死）——单面从背面剔除会透出虚空背景；
+  // 双面让「穿越玻璃」时看到的是城市景观，窗框背面自然成为外立面。
   city.name = 'window-city';
   city.position.set(X_MID, H / 2, -0.05);
   city.userData.cityTextures = {

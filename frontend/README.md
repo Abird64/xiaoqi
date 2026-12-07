@@ -56,7 +56,7 @@ URL 参数：
 | `?state=slouch` | 伙伴状态卡初始值（`upright`/`slouch`/`desk_hunch`/`away`/`drinking`/`unknown`，默认 `upright`）。连上 WS 后以服务端 `pose.state` 为准 |
 | `?hud=1` | **显示**顶部演示工具条（默认隐藏：界面原型原则二「入口 = 物件」，工具条只是调试辅助） |
 | `?studio=1` | **显示**场景工作室面板（默认隐藏；调布局/导出 scene-layout.json 用） |
-| `?free=1` | 解除视角扇区锁（默认方位角限 40°–135°、俯仰 5°–30°、距离 ≤10m，防转到房间外看到虚空背景；调试/取证用） |
+| `?free=1` | 解除所有限制（默认无角度死限制；位置穿墙钳制：相机越过任一墙面/天花板/地板即贴墙滑行，距离 ≤8.2m；调试/取证用） |
 | `?live=0` | 不连 WS，纯离线看画面：步数卡停在「无数据 / 等待手机同步」，伙伴状态停在 `?state=` 初值 |
 | `?ws=...` | 覆盖 WS 地址。可写完整 `ws://host:port/ws`、路径 `/ws`，或只写 `host:port`（默认同源 `/ws`） |
 | `?view=calendar` | 启动即飞到某个机位（`default`/`desk`/`chair`/`monitor`/`mirror`/`calendar`/`mug`/`camera`），录像取证用 |

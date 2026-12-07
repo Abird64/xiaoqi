@@ -25,13 +25,16 @@
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { ROOM } from './scene/room.js';
 
 /**
  * 默认机位（单一真相源：main.js 的 VIEWS.default 也引用这里）。
  * 口径与 README 的 ?az/?el/?dist 一致；target 是视线落点。
  */
 export const DEFAULT_CAM = {
-  target: [-2.2, 1.0, -1.6],
+  // 观察点 = 伙伴胸口（2026-12-07 张鹏：相机转动的中心是小角色）。
+  // 伙伴 group 原点在 (-2.024, 0.25, -1.45)（椅面），身高 1.15 → 胸口 ≈0.85。
+  target: [-2.02, 0.85, -1.45],
   azimuth: 50, elevation: 12, distance: 7.9,
 };
 
@@ -43,19 +46,79 @@ export function createViewer(canvas, { azimuth, elevation, distance, free } = {}
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
   controls.minDistance = 1.2;
-  controls.maxDistance = 10;
-  controls.minPolarAngle = THREE.MathUtils.degToRad(60);  // 别飞到头顶俯视（el ≤30°）
-  controls.maxPolarAngle = THREE.MathUtils.degToRad(85);  // 视线不低于近地平线（el ≥5°）
+  controls.maxDistance = 8.2; // 默认机位 7.9——拉远的极限≈「回到总览」，滚不出虚空感
+  // 角度（方位/俯仰）不再做死限制（2026-12-07 张鹏：有位置穿墙钳制就够了，
+  // 角度钳着手感差）。穿墙由 applyWallClamp 兜底：相机位置越过任一墙面
+  // （含天花板 y=2.85 / 地板 y=0.15）即钳回墙面缓冲处，贴墙滑行。
+  // ?free=1 解除墙钳与距离上限（调试/取证用，README 有记录）。
+  if (free) {
+    controls.minDistance = 0.1;
+    controls.maxDistance = 20;
+  }
 
-  // ── 视角扇区锁（2026-12-07 张鹏：别让用户转到房间外看到虚空背景）──
-  // 方位角锁在 [+40°, +135°]：覆盖默认机位（50°）与全部物件推近机位
-  // （desk/chair ≈112-113°、calendar ≈109°、mug ≈129°、monitor/camera 90°、
-  // mirror ≈75°）——clamp 会破坏越界机位，所以下界不能 >40、上界不能 <129。
-  // 扇区内从任何方位看都是房间敞口面，绕不到对侧剖面 + 虚空背景。
-  // ?free=1 解除（调试/取证用，README 有记录）。
-  if (!free) {
-    controls.minAzimuthAngle = THREE.MathUtils.degToRad(40);
-    controls.maxAzimuthAngle = THREE.MathUtils.degToRad(135);
+  // ── 相机穿墙钳制（2026-12-07 张鹏设计：摄像机位置与墙面坐标重叠时就
+  //    停止继续移动）── 每帧检测相机位移线段是否穿过任一墙平面（交点落在
+  //    墙矩形内才算，从墙角外侧绕过不拦）；穿越轴钳回墙面缓冲处（0.15m），
+  //    另两轴保留 → 贴墙滑行而非冻死。flyTo 飞行豁免（镜头调度要穿墙进
+  //    房间，如点水杯/日历）；?free=1 解除。默认机位与物件机位分处墙两侧，
+  //    各自区域内拖拽完全自由，跨墙只能走 flyTo。
+  const WALL_BUF = 0.15;
+  const HALF = ROOM.size / 2;
+  const ROOM_H = ROOM.wallHeight;
+  const WALL_PLANES = [
+    { axis: 0, plane: HALF + WALL_BUF, min: -HALF, max: HALF }, // 右墙 x=+3
+    { axis: 0, plane: -HALF - WALL_BUF, min: -HALF, max: HALF }, // 左墙 x=-3
+    { axis: 2, plane: HALF + WALL_BUF, min: -HALF, max: HALF }, // 前墙 z=+3
+    { axis: 2, plane: -HALF - WALL_BUF, min: -HALF, max: HALF }, // 窗墙 z=-3
+    { axis: 1, plane: ROOM_H - WALL_BUF, min: -HALF, max: HALF }, // 天花板 y=3
+    { axis: 1, plane: WALL_BUF, min: -HALF, max: HALF },          // 地板 y=0
+  ];
+  // 张鹏机制实现要点：OrbitControls 的 wheel/键盘回调会**立即内部 update**
+  // 并改 position（一帧内可能连穿多面墙），渲染帧开头才记录 prev 会错过
+  // 穿越瞬间。因此锚点是「上一个确认合法的位置 lastLegal」——每帧渲染时
+  // 从锚点向当前位置做穿越检测：非法则钳回最早交点的墙（迭代收敛），
+  // 合法则推进锚点。flyTo 落点视为合法（镜头调度本来就穿墙）。
+  const wallClampOn = !free;
+  const lastLegal = camera.position.clone();
+  function applyWallClamp() {
+    const p = camera.position;
+    for (let iter = 0; iter < 3; iter++) {
+      let bestT = Infinity;
+      let bestAxis = -1;
+      let bestPlane = 0;
+      for (const w of WALL_PLANES) {
+        const a = lastLegal.getComponent(w.axis);
+        const b = p.getComponent(w.axis);
+        // sign 判定（含等号边界）：锚点恰在墙面时（上帧钳过），往房间里走
+        // 也算穿越；贴墙切向移动两侧同号放行
+        const sa = Math.sign(a - w.plane);
+        const sb = Math.sign(b - w.plane);
+        if (sa === sb) continue;
+        const t = (w.plane - a) / (b - a);
+        const ix = lastLegal.x + (p.x - lastLegal.x) * t;
+        const iy = lastLegal.y + (p.y - lastLegal.y) * t;
+        const iz = lastLegal.z + (p.z - lastLegal.z) * t;
+        // 交点的另两轴分量按墙朝向取：x 墙看 (y,z)、地板/顶看 (x,z)、z 墙看 (x,y)
+        const [hitA, hitB] = w.axis === 0 ? [iy, iz] : w.axis === 1 ? [ix, iz] : [ix, iy];
+        if (hitA < w.min || hitA > w.max || hitB < w.min || hitB > w.max) continue;
+        if (t < bestT) {
+          bestT = t;
+          bestAxis = w.axis;
+          bestPlane = w.plane + sa * 0.001; // 钳回出发侧 1mm 余量，避免锚点贴面漏判
+        }
+      }
+      if (bestAxis < 0) {
+        lastLegal.copy(p); // 本帧位置合法，推进锚点
+        return;
+      }
+      p.setComponent(bestAxis, bestPlane); // 撞墙：穿越轴停在该墙面
+      // 清掉残留输入动量：damping 会把 wheel 缩放的 radiusDelta 慢慢消耗
+      // 几十帧，每帧用内部 spherical 重写 position，与墙面钳制打架
+      //（实测相机被滑过头顶钻进房间）。清零后才是真正的「撞墙即停」。
+      controls._sphericalDelta?.set(0, 0, 0);
+      controls._panDelta?.set(0, 0, 0);
+      lastLegal.copy(p); // 钳后位置即合法锚点（贴墙滑行的起点）
+    }
   }
 
   // ── 机位：站在 (+x,+z) 墙角外侧，日历墙在左、窗墙在右 ──
@@ -104,8 +167,11 @@ export function createViewer(canvas, { azimuth, elevation, distance, free } = {}
         flight = null;
         controls.enabled = true;
       }
+      lastLegal.copy(camera.position); // flyTo 落点即合法锚点（穿墙是合法调度）
+      return;
     }
     controls.update();
+    if (wallClampOn) applyWallClamp(); // 撞墙即停（贴墙滑行），合法则推进锚点
   }
 
   return {
