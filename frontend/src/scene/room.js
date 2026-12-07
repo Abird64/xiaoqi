@@ -838,6 +838,24 @@ function buildLights() {
   return group;
 }
 
+// ── 天花板（2026-12-07 补）：6×6 平面 y=3、法线朝下。此前机位视锥上缘
+//    直接扫到 scene.background，房间看着像露天。墙高**不动**——6×6×3 是
+//    XQ-008 定稿的空间口径（1 单位 = 1 米）。暖白 clay：受 hemi/ambient
+//    照明，夜里随 daylight 自然压暗，白天是干净的顶面。
+function buildCeiling() {
+  const group = new THREE.Group();
+  group.name = NAME.ceiling;
+  const plane = new THREE.Mesh(
+    new THREE.PlaneGeometry(ROOM.size, ROOM.size),
+    clay(PALETTE.white, { roughness: 0.95 })
+  );
+  plane.name = 'ceiling-plane';
+  plane.rotation.x = Math.PI / 2; // PlaneGeometry 法线 +z → 转朝下，房内视角可见
+  plane.position.y = ROOM.wallHeight;
+  group.add(plane);
+  return group;
+}
+
 // ============================================================
 // 组装
 // ============================================================
@@ -847,6 +865,7 @@ export function createRoom({ grid = true } = {}) {
   room.name = 'room';
 
   room.add(buildFloor());
+  room.add(buildCeiling());
   room.add(buildSolidWall());   // x = -3：镜子 + 日历（画面左）
   room.add(buildWindow());       // z = -3：整面落地窗（画面右）
   room.add(buildSkirting());
