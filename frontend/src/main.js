@@ -35,6 +35,7 @@ import { describePhone } from './steps.js';
 import { createInteract } from './interact.js';
 import { createDaylight } from './daylight.js';
 import { createScreenPanel } from './screen-panel.js';
+import { createPlantGrowth } from './scene/plant-growth.js';
 
 const params = new URLSearchParams(location.search);
 // 数值型 URL 参数：缺省 / 非数字 → undefined（沿用默认机位）
@@ -90,6 +91,18 @@ const calendarFace = createCalendarFace();
 const calendarGroup = room.getObjectByName(NAME.calendar);
 if (calendarGroup) calendarGroup.add(calendarFace.mesh);
 
+// ---- 盆栽步数养成（界面原型场景 8：步数的拟物载体，FR-13） ----
+// 离散 4 阶段（种子/发芽/小苗/开花），成长值 = 近 7 天每日末步数之和 + 今日实时值。
+// 历史走 GET /api/history（UTC+8 墙钟分日）；拉不到时停在种子，不假装开花。
+const plantGrowth = createPlantGrowth(room.getObjectByName(NAME.plant), {
+  onStageChange(label, total) {
+    hud.showToast(`盆栽成长 → ${label}（近 7 天累计 ${total.toLocaleString()} 步）`);
+    setTimeout(() => pulse('plant'), 300);
+  },
+});
+plantGrowth.refreshFromHistory();
+setInterval(() => plantGrowth.refreshFromHistory(), 10 * 60_000); // 历史部分 10 分钟刷新一次
+
 // ---- HUD ----
 const initialState = params.get('state') || 'upright';
 const hud = createHud({
@@ -139,6 +152,7 @@ function renderPhone() {
   const view = describePhone(phone, { now: Date.now(), connected: connectedForDisplay() });
   hud.setSteps(view);
   calendarFace.update(view);
+  plantGrowth.updateFromSteps(view.steps); // 盆栽只绑步数（一物一职责）
   return view;
 }
 
@@ -166,8 +180,32 @@ function applyState(msg) {
 
 const REMINDER_TEXT = { water: '该喝水了', standup: '该起身活动一下', focus: '专注时段结束' };
 
+/** 闹钟「到点作响/跳起」（原型场景 3）：摇铃 1.8s 衰减，渲染循环里驱动 */
+let clockShakeUntil = 0;
+function ringClock() {
+  clockShakeUntil = performance.now() + 1800;
+}
+
 function handleReminder(msg) {
-  hud.showToast(msg.text || REMINDER_TEXT[msg.kind] || '伙伴有提醒');
+  const kind = msg.kind;
+  hud.showToast(msg.text || REMINDER_TEXT[kind] || '伙伴有提醒');
+  // 物件化提醒（原型：喝水提醒=伙伴指向水杯、闹钟作响；均不弹窗 BR-07）
+  if (kind === 'water') {
+    setTimeout(() => pulse('mug'), 300); // 水杯高亮：去看它
+  }
+  if (kind === 'water' || kind === 'standup') {
+    ringClock(); // 闹钟承载久坐/喝水倒计时，到点作响
+  }
+  // focus（久用屏幕）只 toast：闹钟是坐姿/喝水位的物件，屏幕的事归电脑屏
+}
+
+/** 链路异常提示（FR-16：对应链路物件表现异常，其余照常）——error 消息此前被静默吞掉 */
+const WS_ERROR_TEXT = {
+  POSE_LOST: '摄像头异常：姿态抽检暂停（其余功能照常）',
+};
+
+function handleWsError(msg) {
+  hud.showToast(WS_ERROR_TEXT[msg.code] || `链路异常：${msg.code || '未知'}`);
 }
 
 function handleStatus(status) {
@@ -205,6 +243,7 @@ const live = liveEnabled
       onState: applyState,
       onSitting: applySitting,
       onReminder: handleReminder,
+      onError: handleWsError,
     })
   : null;
 
@@ -325,6 +364,9 @@ resize();
 // ---- 渲染循环 ----
 // r186 起 THREE.Clock 已标记废弃，改用 THREE.Timer（同样是「上一帧到这一帧」的秒数）
 const timer = new THREE.Timer();
+// ---- 闹钟摇铃（handleReminder → ringClock；1.8s 衰减摆动，结束复位） ----
+const clockGroup = room.getObjectByName(NAME.clock);
+
 renderer.setAnimationLoop((timestamp) => {
   timer.update(timestamp);
   const dt = Math.min(timer.getDelta(), 0.1); // 切标签页回来时 dt 会很大，钳一下防止姿态瞬间跳到位
@@ -332,6 +374,10 @@ renderer.setAnimationLoop((timestamp) => {
   viewer.update();
   daylight.apply(currentDayMinutes());
   screenPanel.update();
+  if (clockGroup) {
+    const remain = clockShakeUntil - performance.now();
+    clockGroup.rotation.z = remain > 0 ? Math.sin((performance.now() / 1000) * 40) * 0.06 * (remain / 1800) : 0;
+  }
   hud.tick();
   renderer.render(scene, viewer.camera);
 });
