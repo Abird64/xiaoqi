@@ -93,6 +93,8 @@ export function createDaylight(scene, renderer) {
     lampPoint: byName('light-lamp'),
     lampSpot: byName('light-spot'),
     sky: byName('light-sky'),
+    // lamp-glow 辉光 sprite 已随吊灯模型移除（2026-12-07）：byName 返回 null，
+    // 下方 if (r.glow) 判空安全；glow 关键帧字段保留，以后有发光体可复用。
     glow: byName('lamp-glow'),
     city: byName('window-city'),
   };

@@ -31,7 +31,7 @@
  */
 import * as THREE from 'three';
 import { PALETTE, clay, glow, roundedBox, NAME } from './materials.js';
-import { makeWallpaperTexture, makeFloorTexture, makeCityTexture, makeGlowTexture } from './textures.js';
+import { makeWallpaperTexture, makeFloorTexture, makeCityTexture } from './textures.js';
 
 export const ROOM = { size: 6, wallHeight: 3 };
 
@@ -798,50 +798,10 @@ function buildLights() {
   ambient.name = 'light-ambient';
   group.add(ambient);
 
-  const lampPos = [-1.5, 2.053, -1.45];
-  const lampGroup = new THREE.Group();
-  lampGroup.name = NAME.lamp;
-  lampGroup.position.set(...lampPos);
-
-  const cord = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.005, 0.005, 0.68, 6),
-    clay(0x33333a)
-  );
-  cord.name = 'lamp-cord';
-  cord.position.y = 0.34;
-  lampGroup.add(cord);
-
-  const shade = new THREE.Mesh(
-    new THREE.ConeGeometry(0.24, 0.2, 24, 1, true),
-    clay(PALETTE.white, { side: THREE.DoubleSide, roughness: 0.9 })
-  );
-  shade.name = 'lamp-shade';
-  shade.castShadow = true;
-  lampGroup.add(shade);
-
-  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.05, 14, 10), glow(PALETTE.lampWarm, 2.0));
-  bulb.name = 'lamp-bulb';
-  bulb.position.y = -0.06;
-  lampGroup.add(bulb);
-
-  // G4：辉光 sprite —— 径向渐变 + 加色混合，包在灯泡外。
-  // 不动 6 光源结构（这是「看得见的暖」，不是新光源）；depthWrite 关掉避免挡家具。
-  const glowSprite = new THREE.Sprite(
-    new THREE.SpriteMaterial({
-      map: makeGlowTexture(),
-      color: PALETTE.lampWarm,
-      transparent: true,
-      opacity: 0.78,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
-  );
-  glowSprite.name = 'lamp-glow';
-  glowSprite.scale.set(0.78, 0.78, 1);
-  glowSprite.position.y = -0.06;
-  lampGroup.add(glowSprite);
-
-  group.add(lampGroup);
+  // 暖主光（无灯罩载体）：2026-12-07 张鹏定稿去掉吊灯模型（画面多余），
+  // 光保留。位置从吊灯线端的 2.05m 抬到 2.6m——房间高 3m，更接近天花板
+  // 的自然顶光；桌区照明焦点不变（桌面 y≈0.75、伙伴坐于桌前）。
+  const lampPos = [-1.5, 2.6, -1.45];
 
   const point = new THREE.PointLight(PALETTE.lampWarm, 20, 7.5, 2);
   point.name = 'light-lamp';
