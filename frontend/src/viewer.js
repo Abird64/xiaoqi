@@ -104,20 +104,21 @@ export function createViewer(canvas, { azimuth, elevation, distance, free } = {}
         if (t < bestT) {
           bestT = t;
           bestAxis = w.axis;
-          bestPlane = w.plane + sa * 0.001; // 钳回出发侧 1mm 余量，避免锚点贴面漏判
         }
       }
       if (bestAxis < 0) {
         lastLegal.copy(p); // 本帧位置合法，推进锚点
         return;
       }
-      p.setComponent(bestAxis, bestPlane); // 撞墙：穿越轴停在该墙面
+      // 拒绝式冻结（张鹏原话「停止继续移动」）：穿越轴分量停在锚点值，
+      // 而不是吸附到墙面——吸附会与 dolly 的 damping 残留每帧拉锯（抖动
+      // 根源）。另一轴合法分量保留 → 沿墙切向仍可滑行。
+      p.setComponent(bestAxis, lastLegal.getComponent(bestAxis));
       // 清掉残留输入动量：damping 会把 wheel 缩放的 radiusDelta 慢慢消耗
-      // 几十帧，每帧用内部 spherical 重写 position，与墙面钳制打架
-      //（实测相机被滑过头顶钻进房间）。清零后才是真正的「撞墙即停」。
+      // 几十帧，每帧用内部 spherical 重写 position，与墙面钳制打架。
       controls._sphericalDelta?.set(0, 0, 0);
       controls._panDelta?.set(0, 0, 0);
-      lastLegal.copy(p); // 钳后位置即合法锚点（贴墙滑行的起点）
+      // 锚点不推进（保持冻结前合法位置），穿越轴分量持续被拒直到不再穿墙
     }
   }
 

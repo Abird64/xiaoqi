@@ -368,6 +368,29 @@ const timer = new THREE.Timer();
 // ---- 闹钟摇铃（handleReminder → ringClock；1.8s 衰减摆动，结束复位） ----
 const clockGroup = room.getObjectByName(NAME.clock);
 
+// ---- 挡视线墙组动态隐藏（室内 3D 展示成熟做法，2026-12-07 张鹏定稿）----
+// 单面剔除只保护 plane 墙；窗框/玻璃/城市贴图是体积与双面件，从背面仍会
+// 渲染（「穿出去一半」的穿帮来源）。按相机位置整组切换 visible：相机在
+// 哪面墙的外侧就藏哪组——永远看进房间，无穿帮面、无虚空背景。
+// 用 key 去重：状态不变不碰 visible（每帧写 visible 会打断 three 的合批）。
+const WALL_SHELLS = [
+  { obj: scene.getObjectByName(NAME.wallRight), outside: (p) => p.x > 3.15 },
+  { obj: scene.getObjectByName(NAME.wallFront), outside: (p) => p.z > 3.15 },
+  { obj: scene.getObjectByName(NAME.window), outside: (p) => p.z < -3.15 }, // 整组：窗框+玻璃+城市
+  { obj: scene.getObjectByName(NAME.wallLeft), outside: (p) => p.x < -3.15 },
+  { obj: scene.getObjectByName(NAME.ceiling), outside: (p) => p.y > 2.85 },
+  { obj: scene.getObjectByName('skirting-wall-right'), outside: (p) => p.x > 3.15 },
+  { obj: scene.getObjectByName('skirting-wall-front'), outside: (p) => p.z > 3.15 },
+].filter((s) => s.obj);
+let wallShellKey = '';
+function hideFacingWalls() {
+  const p = viewer.camera.position;
+  const key = `${p.x > 3.15}|${p.z > 3.15}|${p.z < -3.15}|${p.x < -3.15}|${p.y > 2.85}`;
+  if (key === wallShellKey) return;
+  wallShellKey = key;
+  for (const s of WALL_SHELLS) s.obj.visible = !s.outside(p);
+}
+
 renderer.setAnimationLoop((timestamp) => {
   timer.update(timestamp);
   const dt = Math.min(timer.getDelta(), 0.1); // 切标签页回来时 dt 会很大，钳一下防止姿态瞬间跳到位
@@ -375,6 +398,7 @@ renderer.setAnimationLoop((timestamp) => {
   viewer.update();
   daylight.apply(currentDayMinutes());
   screenPanel.update();
+  hideFacingWalls();
   if (clockGroup) {
     const remain = clockShakeUntil - performance.now();
     clockGroup.rotation.z = remain > 0 ? Math.sin((performance.now() / 1000) * 40) * 0.06 * (remain / 1800) : 0;
