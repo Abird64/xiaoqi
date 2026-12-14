@@ -47,6 +47,7 @@ export function createHud({ onTool, onCalibrate, initialState = 'upright', showT
         <span class="hud-steps-unit" data-hud="steps-unit"></span>
       </span>
       <span class="hud-steps-note" data-hud="steps-note">等待手机同步</span>
+      <span class="hud-steps-note" data-hud="drink-note" hidden></span>
     </div>
     <div class="hud-check" data-hud="check" data-tone="idle">
       <span class="hud-check-label">坐姿抽检</span>
@@ -91,6 +92,7 @@ export function createHud({ onTool, onCalibrate, initialState = 'upright', showT
   const stepsValueEl = root.querySelector('[data-hud="steps-value"]');
   const stepsUnitEl = root.querySelector('[data-hud="steps-unit"]');
   const stepsNoteEl = root.querySelector('[data-hud="steps-note"]');
+  const drinkNoteEl = root.querySelector('[data-hud="drink-note"]');
   const partnerEl = root.querySelector('[data-hud="partner"]');
   const dotEl = root.querySelector('[data-hud="dot"]');
   const checkEl = root.querySelector('[data-hud="check"]');
@@ -185,6 +187,17 @@ export function createHud({ onTool, onCalibrate, initialState = 'upright', showT
     /** 校准卡状态行文字（main.js 轮询 /api/state 后回填） */
     setCalibrateState(text) {
       calibrateStateEl.textContent = text;
+    },
+    /** 当日喝水次数（协议 v0.2 增 2）：null/缺 count_today = 后端未实现 → 藏行，不补 0 */
+    setDrink(d) {
+      const n = d && Number(d.count_today);
+      if (!Number.isFinite(n) || n <= 0) {
+        drinkNoteEl.hidden = true;
+        drinkNoteEl.textContent = '';
+        return;
+      }
+      drinkNoteEl.hidden = false;
+      drinkNoteEl.textContent = `喝水 ${n} 杯`;
     },
     /** 更新伙伴状态：传枚举键（upright/slouch/...）；非枚举键时按原文显示 */
     setState(key) {

@@ -93,12 +93,15 @@ export function createScreenPanel({ camera, renderer, onChanged } = {}) {
     const synced = phone?.ts ? new Date(phone.ts).toTimeString().slice(0, 8) : '';
     const phoneStale = phone?.stale === true;
     const sit = sitting?.result;
+    // 喝水（协议 v0.2 增 2）：drink.count_today 缺失 = 后端未实现 → 显「—」不补 0（A-04）
+    const cups = state?.drink && Number.isFinite(Number(state.drink.count_today))
+      ? Number(state.drink.count_today) : null;
     const rows = [
       ['今日步数', steps ? `${esc(steps)} 步` : '无数据', steps ? (phoneStale ? '已断流（超 15 分钟未上报）' : `手机同步 ${esc(synced)}`) : '等待手机同步'],
       ['伙伴状态', pose ? (POSE_LABEL[pose] || esc(pose)) : '—', '由服务端状态机驱动'],
       ['坐姿校准', calibrated === true ? '已校准' : calibrated === false ? '未校准' : '—', '点墙上镜子可重新校准'],
       ['最近坐姿抽检', sit?.state ? (POSE_LABEL[sit.state] || esc(String(sit.state))) : '等待首检', '60 秒一轮 · 独立通道'],
-      ['喝水次数', '—', '计数接口待协议增补'],
+      ['喝水次数', cups !== null ? `${cups} 杯` : '—', cups !== null ? '点桌上的水杯记录（UC-03）' : '计数接口待协议增补'],
       ['久坐时长', '—', '统计接口待协议增补'],
     ];
     bodyEl.innerHTML = `

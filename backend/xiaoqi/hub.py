@@ -88,7 +88,7 @@ class Hub:
         if event.get("type") == "sitting":
             self._snapshot["sitting"] = event.get("sitting") or {}
             return
-        for key in ("pose", "behavior", "phone", "reminder"):
+        for key in ("pose", "behavior", "phone", "reminder", "drink"):
             if key in event:
                 self._snapshot[key] = event[key]
 

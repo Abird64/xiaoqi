@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from .config import Config, load_config
 from .hub import Hub, now_ms
 from .ingest.phone import PhoneIngest, build_router
+from .ingest.drink import DrinkIngest
 from .rules.calibration import Calibration
 from .rules.posture_rules import PostureRules
 from .state.machine import PoseStateMachine
@@ -102,10 +103,11 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
     machine = PoseStateMachine(cfg)
     calib = Calibration()
     phone = PhoneIngest(cfg, hub)
+    drinks = DrinkIngest(hub, dedup_window_sec=cfg.dedup_window_sec)
     app.state.hub, app.state.rules, app.state.machine = hub, rules, machine
-    app.state.calib, app.state.phone = calib, phone
+    app.state.calib, app.state.phone, app.state.drinks = calib, phone, drinks
 
-    app.include_router(build_router(cfg, hub, phone))
+    app.include_router(build_router(cfg, hub, phone, drinks))
 
     # ---------- WebSocket ----------
     @app.websocket("/ws")
@@ -127,7 +129,10 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
     @app.get("/api/state")
     async def get_state():
         spot = getattr(app.state, "spot", None)
+        # drink（协议 v0.2 增 2）：当日喝水次数。快照合并由 hub 吃 state 事件，
+        # 这里直接展开一份保证 REST 首查即有（WS hello 走 hub.snapshot 已含）。
         return {"v": 1, "type": "state", "ts": now_ms(), **hub.snapshot(),
+                "drink": drinks.snapshot(),
                 "capabilities_ready": {
                     "calibrated": calib.done,
                     "camera_error": (getattr(app.state.source, "last_error", None)

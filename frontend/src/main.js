@@ -157,8 +157,13 @@ function renderPhone() {
   return view;
 }
 
+/** 最近一次服务端姿态：伙伴「举杯」动画结束后回到真状态（不写死坐直） */
+let lastPoseState = 'upright';
 function applyPose(pose) {
-  if (pose && typeof pose === 'object' && pose.state) hud.setState(pose.state);
+  if (pose && typeof pose === 'object' && pose.state) {
+    lastPoseState = pose.state;
+    hud.setState(pose.state);
+  }
 }
 
 function applySitting(msg) {
@@ -170,13 +175,16 @@ function applyHello(msg) {
   if ('phone' in msg) phone = msg.phone ?? null; // 全量快照：没有 phone 就是没有手机数据
   applyPose(msg.pose);
   if ('sitting' in msg) applySitting(msg); // 快照里没有抽检结果时也只刷新抽检行
+  if ('drink' in msg) { drink = msg.drink ?? null; renderCalendarDrink(); } // 增 2：hello 全量
   renderPhone();
 }
 
 function applyState(msg) {
   if (msg.phone) phone = msg.phone; // 增量帧只带变化字段
+  if (msg.drink) drink = msg.drink; // 增 2：POST 后服务端广播的当日次数
   applyPose(msg.pose);
   renderPhone();
+  renderCalendarDrink();
 }
 
 const REMINDER_TEXT = { water: '该喝水了', standup: '该起身活动一下', focus: '专注时段结束' };
@@ -323,7 +331,54 @@ function pulse(name, ms = 1100) {
 function calendarToast() {
   const v = renderPhone();
   const head = v.state === 'none' ? '今日步数：无数据' : `今日 ${v.value} 步`;
-  return `日历本 · ${head} · ${v.note}`;
+  const cups = drink.count_today > 0 ? ` · 喝水 ${drink.count_today} 杯` : '';
+  return `日历本 · ${head}${cups} · ${v.note}`;
+}
+
+// ============================================================
+// UC-03 喝水链路（协议 v0.2 增 1/增 2）：点水杯 → POST /api/ingest/drink
+// → WS state{drink} 回流 → 挂历卡面 / 日历 toast / 电脑屏概览共用一份 drink。
+// 伙伴「举杯」只是本地动画（D-016：标记不改状态机），失败 toast 可重试（UC-03 E1）。
+// ============================================================
+
+/** WS / REST 都写的当日喝水快照；null = 后端未实现增 1/2（界面显「—」，不补 0） */
+let drink = null;
+/** 请求中标记：防连点重复 POST（后端有 60s 幂等兜底，这是体验层防抖） */
+let drinkPosting = false;
+
+async function markDrank() {
+  if (drinkPosting) return;
+  drinkPosting = true;
+  try {
+    const t = await fetch('/api/token').then((r) => r.json());
+    const resp = await fetch('/api/ingest/drink', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Xiaoqi-Token': t.token },
+      body: JSON.stringify({ device_id: 'frontend-mug' }),
+    }).then((r) => r.json());
+    if (resp.ok) {
+      // 本地先乐观刷新（WS 回流也带同一份，双保险），伙伴举杯动画
+      drink = { count_today: resp.count_today, last_ts: Date.now() };
+      renderCalendarDrink();
+      partner.setState('drinking');
+      setTimeout(() => partner.setState(lastPoseState), 2600);
+      hud.showToast(resp.deduped
+        ? `刚才已记过一杯 · 今日 ${resp.count_today} 杯`
+        : `已记录 · 今日第 ${resp.count_today} 杯`);
+    } else {
+      hud.showToast(`喝水记录失败：${resp.error || '未知错误'}`);
+    }
+  } catch {
+    hud.showToast('喝水记录失败 · 后端未连接');
+  } finally {
+    drinkPosting = false;
+  }
+}
+
+/** 挂历卡面喝水行：count_today>0 才画，没数据不占位（A-04 同款纪律） */
+function renderCalendarDrink() {
+  hud.setDrink(drink);
+  calendarFace.setDrink(drink);
 }
 
 function handleTool(tool) {
@@ -440,7 +495,7 @@ const screenMesh = room.getObjectByName(NAME.screen);
 
 /** 物件 → 动作：推近机位 + 高亮 + 浮卡/屏内窗/提示（对齐界面原型 §二 物件×功能表） */
 const PICK_ACTIONS = {
-  mug: { view: 'mug', target: 'mug', toast: '水杯 · 喝水计数接口待协议增补（UC-03）' },
+  mug: { view: 'mug', target: 'mug', action: 'drink' },
   monitor: { view: 'monitor', target: 'monitor', panel: 'computer' },
   calendar: { view: 'calendar', target: 'calendar', toast: 'calendar' },
   mirror: { view: 'mirror', target: 'mirror', card: 'calibrate' },
@@ -498,6 +553,7 @@ createInteract(canvas, {
       return;
     }
     if (action.view) goView(action.view);
+    if (action.action === 'drink') markDrank();
     if (action.panel === 'computer') {
       screenPanel.open(screenMesh);
     } else if (action.card) {
