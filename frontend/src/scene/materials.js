@@ -80,8 +80,11 @@ export function roundedBox(w, h, d, radius = 0.03, material) {
  */
 export const NAME = {
   floor: 'floor',
+  ceiling: 'ceiling',
   wallBack: 'wall-back',
   wallLeft: 'wall-left',
+  wallRight: 'wall-right',
+  wallFront: 'wall-front',
   window: 'window',
   windowFrame: 'window-frame',
   desk: 'desk',

@@ -28,6 +28,11 @@ class Config:
     refresh_sec: float = 10.0
     water_sec: int = 1800
     standup_sec: int = 1800
+    # ---- 增 4（协议 v0.2）：设置读写可热更的提醒偏好。quiet_hours 跨零点区间
+    # 由 ReminderEngine._in_quiet_hours 处理；camera_enabled 只在启动时决定
+    # 真机链是否起线程（运行时变化标 pending_restart，不假装热更）。
+    quiet_hours: dict | None = None      # {"from":"22:00","to":"07:00"} 或 None
+    camera_enabled: bool = True
     token: str = ""
     dedup_window_sec: int = 60
     stale_sec: int = 900
@@ -91,6 +96,10 @@ def load_config(path: str | Path | None = None) -> Config:
     c.refresh_sec = float(_dig(raw, "refresh_sec", default=c.refresh_sec))
     c.water_sec = int(_dig(raw, "reminder", "water_sec", default=c.water_sec))
     c.standup_sec = int(_dig(raw, "reminder", "standup_sec", default=c.standup_sec))
+    qh = _dig(raw, "reminder", "quiet_hours", default=None)
+    if isinstance(qh, dict) and qh.get("from") and qh.get("to"):
+        c.quiet_hours = {"from": str(qh["from"]), "to": str(qh["to"])}
+    c.camera_enabled = bool(_dig(raw, "camera", "enabled", default=c.camera_enabled))
     c.dedup_window_sec = int(_dig(raw, "phone", "dedup_window_sec", default=c.dedup_window_sec))
     c.stale_sec = int(_dig(raw, "phone", "stale_sec", default=c.stale_sec))
 

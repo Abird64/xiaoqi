@@ -42,6 +42,18 @@ class Store:
             self._conn.commit()
 
     def write_event(self, event: dict) -> None:
+        # reminder / drink 的 state 事件不是姿态样本（pose_state=null），落进
+        # events 会混进 GET /api/history 的 state 样本——12-15 pi 审核第 14 条。
+        # ⚠️ 12-15 pi 二轮 B1：第一版过滤条件 `not (event.get("pose") or {})`
+        # 把 PhoneIngest 的 {"type":"state","phone":...}（无 pose）也一刀切了
+        # ——POST /api/ingest/health 200、/api/state 正常，但 history/steps/
+        # 盆栽 7 天全空，"接口绿 ≠ 落库绿"。改成只跳**既无 pose 又无 phone**
+        # 的 state 帧；type:"reminder" 顶层帧依旧跳过。
+        if event.get("type") == "reminder" or (
+                event.get("type") == "state"
+                and not (event.get("pose") or {})
+                and not (event.get("phone") or {})):
+            return
         pose = event.get("pose") or {}
         with self._lock:
             self._conn.execute(

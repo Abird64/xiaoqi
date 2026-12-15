@@ -46,7 +46,7 @@ function fitText(ctx, text, maxWidth) {
  * @param {CanvasRenderingContext2D} ctx
  * @param {{value: string, unit: string, note: string, tone: 'ok'|'warn'|'idle', state: string}} view
  */
-export function paintFace(ctx, view) {
+export function paintFace(ctx, view, drink = null) {
   const { width: W, height: H } = ctx.canvas;
   const { value, unit, note, tone, state } = view;
   ctx.clearRect(0, 0, W, H);
@@ -110,10 +110,18 @@ export function paintFace(ctx, view) {
   if (noteScale < 1) ctx.font = font(Math.round(noteSize * noteScale));
   ctx.fillText(note || '', W / 2, H * 0.82);
 
-  // 落款：让卡面看起来像屋里的一件东西，而不是调试浮层
+  // 喝水行（UC-03）：有计数才画（A-04 同款纪律：没有就不占位不补 0）
+  if (drink && drink.count_today > 0) {
+    ctx.fillStyle = INK;
+    ctx.font = font(Math.round(H * 0.075), '600');
+    ctx.fillText(`喝水 ${drink.count_today} 杯`, W / 2, H * 0.905);
+  }
+
+  // 落款：让卡面看起来像屋里的一件东西，而不是调试浮层。
+  // 有喝水行时落款往下压一点，两行不重叠。
   ctx.font = font(Math.round(H * 0.052), '500');
   ctx.fillStyle = '#a49b88';
-  ctx.fillText('小栖 · 手机同步', W / 2, H * 0.93);
+  ctx.fillText('小栖 · 手机同步', W / 2, H * (drink?.count_today > 0 ? 0.965 : 0.93));
 }
 
 /**
@@ -140,12 +148,29 @@ export function createCalendarFace({ width = 0.4, height = 0.46, name = 'calenda
 
   let signature = '';
 
+  let drink = null; // 协议 v0.2 增 2：当日喝水次数（null = 后端未实现，不画）
+
+  function paint() {
+    const base = lastView || { value: '', note: '', unit: '', tone: 'idle', state: 'none' };
+    paintFace(ctx, base, drink);
+    texture.needsUpdate = true;
+  }
+
+  let lastView = null;
   function update(view) {
-    const sig = [view?.value, view?.unit, view?.note, view?.tone, view?.state].join('|');
+    lastView = view || lastView;
+    const sig = [view?.value, view?.unit, view?.note, view?.tone, view?.state,
+                 drink?.count_today ?? ''].join('|');
     if (sig === signature) return; // 每 10s 的刷新里，绝大多数帧什么都没变
     signature = sig;
-    paintFace(ctx, view || { value: '', note: '', unit: '', tone: 'idle', state: 'none' });
-    texture.needsUpdate = true;
+    paint();
+  }
+
+  /** 喝水行（UC-03）：main.js 在 WS hello/state 或点水杯成功后喂进来 */
+  function setDrink(d) {
+    const n = d && Number(d.count_today);
+    drink = Number.isFinite(n) && n > 0 ? { count_today: n } : null;
+    paint();
   }
 
   update({
@@ -156,5 +181,5 @@ export function createCalendarFace({ width = 0.4, height = 0.46, name = 'calenda
     state: 'none',
   });
 
-  return { mesh, update };
+  return { mesh, update, setDrink };
 }
