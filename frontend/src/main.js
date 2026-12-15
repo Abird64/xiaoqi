@@ -109,6 +109,7 @@ const initialState = params.get('state') || 'upright';
 const hud = createHud({
   onTool: handleTool,
   onCalibrate: handleCalibrate,
+  onDrink: () => markDrank(), // 水杯卡「记一杯」：显式动作才 POST（点击水杯≠记录）
   initialState,
   // 演示工具条降级为调试辅助（界面原型原则二：入口 = 物件，不是胶囊按钮）。
   // 默认隐藏；?hud=1 显式打开（验收/调试用）。
@@ -285,10 +286,17 @@ const VIEWS = {
   default:  { pos: orbitPos(DEFAULT_CAM), tgt: [...DEFAULT_CAM.target] },  // 房间总览
   desk:     { pos: [0.6, 1.45, -0.6], tgt: [-1.5, 0.85, -1.45] }, // 桌面近景
   chair:    { pos: [0.1, 1.35, -0.5], tgt: [-2.06, 0.8, -1.45] }, // 椅位小怪兽特写
-  monitor:  { pos: [-0.3, 1.25, -1.45], tgt: [-1.30, 1.12, -1.45] }, // 显示器（屏面朝 -x）
-  mirror:   { pos: [0.3, 1.5, 0.3],   tgt: [-2.85, 1.42, -0.55] }, // 椭圆镜
-  calendar: { pos: [0.3, 1.95, -0.75],tgt: [-2.85, 1.92, -1.85] }, // 挂历
-  mug:      { pos: [-0.8, 1.35, -1.2], tgt: [-2.45, 0.78, -2.55] }, // 水杯（矮柜上）
+  // mug/monitor/mirror/calendar 的落点按 room.js 实际世界坐标反推（此前 mug
+  // 落点 (-2.45,0.78,-2.55) 还停在旧摆位，点击后镜头飞向左墙角空地）。
+  // mug：桌面左前角 (-1.7,0.609,-0.55)，杯体中心 ≈ (-1.7,0.68,-0.55)，0.6m 推近。
+  mug:      { pos: [-1.25, 0.91, -0.20], tgt: [-1.7, 0.68, -0.55] },
+  // monitor：屏面朝 -x（世界坐标屏心 (-1.30,1.06,-1.43)），相机必须到 -x 侧
+  // 才是屏面正面；站位偏 +z 抬高，避开坐在 (-2.02,·,-1.45) 的伙伴。
+  monitor:  { pos: [-2.0, 1.55, -1.0], tgt: [-1.3, 1.05, -1.43] },
+  // mirror：镜心 (-2.96,1.42,-0.356)（此前 tgt z=-0.55 偏了 0.19）
+  mirror:   { pos: [-1.9, 1.42, -0.36], tgt: [-2.9, 1.42, -0.36] },
+  // calendar：板心 (-2.97,1.92,-1.693)（此前 tgt z=-1.85 偏了 0.16）
+  calendar: { pos: [-1.95, 1.95, -1.69], tgt: [-2.9, 1.92, -1.69] },
   camera:   { pos: [-0.4, 1.55, -1.45], tgt: [-1.30, 1.32, -1.45] }, // 小相机（显示器顶）
 };
 const VIEW_CYCLE = ['default', 'desk', 'chair']; // 「视角方式」循环序
@@ -362,6 +370,7 @@ async function markDrank() {
       // 本地先乐观刷新（WS 回流也带同一份，双保险），伙伴举杯动画
       drink = { count_today: resp.count_today, last_ts: Date.now() };
       renderCalendarDrink();
+      hud.setDrinkCard(drink); // 数据卡若开着就地刷新
       partner.setState('drinking');
       setTimeout(() => partner.setState(lastPoseState), 2600);
       hud.showToast(resp.deduped
@@ -381,6 +390,28 @@ async function markDrank() {
 function renderCalendarDrink() {
   hud.setDrink(drink);
   calendarFace.setDrink(drink);
+  updateMugWater(drink);
+}
+
+/**
+ * 杯中水位承载当日次数（原型场景 4「杯中水位表示今日喝了几杯」）：
+ * 0 杯空杯、每杯 +1/4，4 杯满。drink 为 null（后端未连接/未实现）时
+ * 保持建模初值，不假装空杯也不假装满杯（A-04：不造假数据）。
+ * 水柱 local y ∈ [0.005, 0.063]（room.js buildMug，组内未缩放前）。
+ */
+function updateMugWater(d) {
+  const water = scene.getObjectByName('mug-water');
+  const surface = scene.getObjectByName('mug-surface');
+  if (!water || !surface) return;
+  const n = d && Number(d.count_today);
+  if (!Number.isFinite(n)) return;
+  const full = n <= 0;
+  water.visible = surface.visible = !full;
+  if (full) return;
+  const f = Math.min(n / 4, 1);
+  water.scale.y = f;
+  water.position.y = 0.005 + (0.058 * f) / 2; // 底面钉在 0.005，液面随 f 升
+  surface.position.y = 0.005 + 0.058 * f + 0.0002;
 }
 
 function handleTool(tool) {
@@ -401,8 +432,6 @@ function handleTool(tool) {
   const v = VIEWS[m.view];
   viewer.flyTo(v.pos, v.tgt);
   currentView = m.view;
-  // 飞行约 850ms 后镜头到位，此时点亮目标物件
-  setTimeout(() => pulse(m.target), 850);
   hud.showToast(tool === 'calendar' ? calendarToast() : m.toast);
 }
 
@@ -457,7 +486,6 @@ renderer.setAnimationLoop((timestamp) => {
   partner.update(dt);
   viewer.update();
   daylight.apply(currentDayMinutes());
-  screenPanel.update();
   hideFacingWalls();
   if (clockGroup) {
     const remain = clockShakeUntil - performance.now();
@@ -495,16 +523,19 @@ if (params.get('studio') === '1') {
 // ============================================================
 // 物件点击交互（界面原型原则二「入口 = 物件」；导航 = 镜头推近/拉远）
 // ============================================================
-const screenPanel = createScreenPanel({ camera: viewer.camera, renderer });
-const screenMesh = room.getObjectByName(NAME.screen);
+// 电脑屏浮窗（用户定稿：不再把内容投影贴到屏幕 mesh 上——点击后镜头见屏
+// 正面，内容用带电脑边框的浮窗承载；屏幕 mesh 本身只作 3D 里的「亮屏」）
+const screenPanel = createScreenPanel();
 
-/** 物件 → 动作：推近机位 + 高亮 + 浮卡/屏内窗/提示（对齐界面原型 §二 物件×功能表） */
+/** 物件 → 动作：推近机位 + 浮卡/浮窗/提示（对齐界面原型 §二 物件×功能表）。
+ *  点水杯只推近 + 出数据卡，「记一杯」是卡内显式动作——点击≠记录
+ *  （点水杯可能只想看今日数据）。 */
 const PICK_ACTIONS = {
-  mug: { view: 'mug', target: 'mug', action: 'drink' },
-  monitor: { view: 'monitor', target: 'monitor', panel: 'computer' },
-  calendar: { view: 'calendar', target: 'calendar', toast: 'calendar' },
-  mirror: { view: 'mirror', target: 'mirror', card: 'calibrate' },
-  'web-camera': { view: 'camera', target: 'web-camera', card: 'privacy' },
+  mug: { view: 'mug', card: 'drink' },
+  monitor: { view: 'monitor', panel: 'computer' },
+  calendar: { view: 'calendar', toast: 'calendar' },
+  mirror: { view: 'mirror', card: 'calibrate' },
+  'web-camera': { view: 'camera', card: 'privacy' },
 };
 
 /** 当前机位名；工具条 / 点物件 / 拉远 都经 goView 更新（空白点击据此判断要不要拉远） */
@@ -558,21 +589,17 @@ createInteract(canvas, {
       return;
     }
     if (action.view) goView(action.view);
-    if (action.action === 'drink') markDrank();
     if (action.panel === 'computer') {
-      screenPanel.open(screenMesh);
+      screenPanel.open();
     } else if (action.card) {
       hud.showCard(action.card);
       if (action.card === 'calibrate') refreshCalibrateState();
+      if (action.card === 'drink') hud.setDrinkCard(drink);
     }
     // 日历 toast 不走 action.toast（那里是 null 占位）：按物件名直接念快照——
     // 12-15 pi 审核：判 action.toast==='calendar' 恒 false，点日历不出 toast
     if (name === 'calendar') hud.showToast(calendarToast());
     else if (action.toast) hud.showToast(action.toast);
-    // 物件高亮脉冲在镜头到位后点亮（与工具条 handleTool 同款节奏）
-    if (action.target) {
-      setTimeout(() => pulse(action.target), 850);
-    }
   },
   onBlank() {
     if (currentView !== 'default') pullBack();

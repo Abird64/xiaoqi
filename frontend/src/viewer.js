@@ -101,6 +101,7 @@ export function createViewer(canvas, { azimuth, elevation, distance, free } = {}
    * 飞行期间禁用 controls（用户输入在飞行结束后恢复生效），
    * 结束后交还 controls 并 update 一次，让 damping 状态连续。
    */
+  const BASE_MIN_DISTANCE = 2.2; // 与构造处的环带内限一致（轨道常态下限）
   function flyTo(position, target, durationMs = 900) {
     flight = {
       t0: performance.now(),
@@ -146,6 +147,13 @@ export function createViewer(canvas, { azimuth, elevation, distance, free } = {}
       controls.target.lerpVectors(flight.fromTgt, flight.toTgt, e);
       camera.lookAt(controls.target);
       if (k >= 1) {
+        // 特写机位半径可小于轨道下限 2.2（点物件推近）：update() 下一帧会把
+        // radius 钳回 minDistance，相机被弹出去。按本程落点半径放宽下限，
+        // 拉远回房间（default，3.8）时自然恢复 2.2 的防怼脸口径。
+        controls.minDistance = Math.min(
+          BASE_MIN_DISTANCE,
+          Math.max(0.3, flight.toPos.distanceTo(flight.toTgt)),
+        );
         flight = null;
         controls.enabled = true;
       }

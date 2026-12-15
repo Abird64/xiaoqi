@@ -302,7 +302,7 @@ function buildChair() {
 function buildMonitor() {
   const group = new THREE.Group();
   group.name = NAME.monitor;
-  group.position.set(-1.3, 0.62, -1.45);
+  group.position.set(-1.3, 0.609, -1.45); // 底座落在桌面顶面 0.609（此前悬空 1.1cm）
   group.rotation.set(0, -1.571, 0);
   group.scale.setScalar(1.2);
 
@@ -358,7 +358,7 @@ function buildMonitor() {
 function buildKeyboard() {
   const group = new THREE.Group();
   group.name = NAME.keyboard;
-  group.position.set(-1.65, 0.649, -1.45);
+  group.position.set(-1.65, 0.619, -1.45); // 键盘底 = 组原点-0.01，落在桌面 0.609
   group.rotation.set(0, -1.571, 0);
   const base = roundedBox(0.42, 0.02, 0.14, 0.008, clay(0x6f7378, { roughness: 0.75 }));
   base.name = 'keyboard-base';
@@ -379,7 +379,7 @@ function buildKeyboard() {
 function buildMouse() {
   const mouse = roundedBox(0.06, 0.035, 0.1, 0.026, clay(0x6f7378, { roughness: 0.7 }));
   mouse.name = NAME.mouse;
-  mouse.position.set(-1.65, 0.636, -0.999);
+  mouse.position.set(-1.65, 0.627, -0.999); // 鼠标底 = 组 y-0.0175，落在桌面 0.609
   mouse.rotation.set(0, -1.771, 0);
   mouse.castShadow = true;
   return mouse;
@@ -533,6 +533,8 @@ function buildClock() {
 function buildPlant() {
   const group = new THREE.Group();
   group.name = NAME.plant;
+  // 摆位以场景定稿为准（2026-12-15 用户拍板恢复）：矮柜顶 y=0.62、柜面中心
+  // z=0.026。（原型文档写的「盆栽在桌面」不采用。）
   group.position.set(-1.508, 0.611, 0.026);
 
   // 梯形盆 + 盆沿
@@ -597,13 +599,16 @@ function buildPlant() {
 }
 
 // ============================================================
-// 水杯（在矮柜上）
+// 水杯（桌面左前角）——盆栽占着矮柜顶（场景定稿），杯子落桌面南端：
+// 桌面顶面 y=0.609，x=-1.7、z=-0.55 在桌板 footprint（x∈[-1.85,-1.15]、
+// z∈[-2.53,-0.43]）内，避开鼠标（z∈[-1.05,-0.95]）。
+// 此前 z=-0.651 悬空在桌与柜之间的半空（两件家具都盖不到）。
 // ============================================================
 
 function buildMug() {
   const group = new THREE.Group();
   group.name = NAME.mug;
-  group.position.set(-1.5, 0.62, -0.651);
+  group.position.set(-1.7, 0.609, -0.55);
   group.scale.setScalar(1.4);
 
   const whiteMat = clay(PALETTE.white, { roughness: 0.55 });

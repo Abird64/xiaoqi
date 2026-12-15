@@ -31,7 +31,7 @@ const TOOLS = [
   ['monitor', '监视'], ['camera', '相机'],
 ];
 
-export function createHud({ onTool, onCalibrate, initialState = 'upright', showToolbar = true } = {}) {
+export function createHud({ onTool, onCalibrate, onDrink, initialState = 'upright', showToolbar = true } = {}) {
   const root = document.createElement('div');
   root.className = 'hud';
 
@@ -82,6 +82,17 @@ export function createHud({ onTool, onCalibrate, initialState = 'upright', showT
       </div>
       <p class="hud-card-note">重置后保持端坐，系统将重新采样基准</p>
     </div>
+    <!-- 水杯卡（UC-03）：点击水杯 = 看今日数据；「记一杯」是卡内显式动作 -->
+    <div class="hud-card" data-hud="card-drink" hidden>
+      <header>水杯 · 今日喝水（UC-03）</header>
+      <p class="hud-card-state" data-hud="drink-count">今日喝水：—</p>
+      <p class="hud-card-state" data-hud="drink-last" hidden></p>
+      <div class="hud-card-actions">
+        <button type="button" class="hud-card-btn" data-hud="drink-btn">记一杯</button>
+        <button type="button" class="hud-card-btn hud-card-btn-ghost" data-hud="card-close">关闭</button>
+      </div>
+      <p class="hud-card-note">记一杯 = 标记已喝水 · 杯中水位随次数升高（后端 60s 幂等）</p>
+    </div>
 
     <button class="hud-restore" type="button" data-hud="restore" hidden>显示界面</button>
   `;
@@ -105,12 +116,20 @@ export function createHud({ onTool, onCalibrate, initialState = 'upright', showT
   const calibrateCardEl = root.querySelector('[data-hud="card-calibrate"]');
   const calibrateStateEl = root.querySelector('[data-hud="calibrate-state"]');
   const calibrateBtnEl = root.querySelector('[data-hud="calibrate-btn"]');
-  const cardCloseEl = root.querySelector('[data-hud="card-close"]');
+  const drinkCardEl = root.querySelector('[data-hud="card-drink"]');
+  const drinkCountEl = root.querySelector('[data-hud="drink-count"]');
+  const drinkLastEl = root.querySelector('[data-hud="drink-last"]');
+  const drinkBtnEl = root.querySelector('[data-hud="drink-btn"]');
 
   calibrateBtnEl.addEventListener('click', () => {
     if (typeof onCalibrate === 'function') onCalibrate();
   });
-  cardCloseEl.addEventListener('click', () => hideCard());
+  drinkBtnEl.addEventListener('click', () => {
+    if (typeof onDrink === 'function') onDrink();
+  });
+  // 两张带关闭钮的卡共用同一样式类；各自绑自己的按钮
+  root.querySelectorAll('[data-hud="card-close"]').forEach((el) =>
+    el.addEventListener('click', () => hideCard()));
 
   if (!showToolbar) toolbarEl.hidden = true;
 
@@ -175,13 +194,25 @@ export function createHud({ onTool, onCalibrate, initialState = 'upright', showT
   }
 
   return {
-    /** 物件浮卡开关（'privacy' | 'calibrate' | null） */
+    /** 物件浮卡开关（'privacy' | 'calibrate' | 'drink' | null） */
     showCard(kind) {
       hideCard();
       openCard = kind === 'privacy' ? privacyCardEl
         : kind === 'calibrate' ? calibrateCardEl
+        : kind === 'drink' ? drinkCardEl
         : null;
       if (openCard) openCard.hidden = false;
+    },
+    /** 水杯卡内容：d = { count_today, last_ts? } | null（未连接显示「—」） */
+    setDrinkCard(d) {
+      const n = d && Number(d.count_today);
+      drinkCountEl.textContent = Number.isFinite(n)
+        ? `今日喝水：${n} 杯`
+        : '今日喝水：—（未连接后端）';
+      const ts = d && Number(d.last_ts);
+      const has = Number.isFinite(ts) && ts > 0;
+      drinkLastEl.hidden = !has;
+      if (has) drinkLastEl.textContent = `上次喝水：${new Date(ts).toTimeString().slice(0, 5)}`;
     },
     hideCard,
     /** 校准卡状态行文字（main.js 轮询 /api/state 后回填） */
