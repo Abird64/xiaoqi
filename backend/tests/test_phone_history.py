@@ -16,8 +16,9 @@ from xiaoqi.main import create_app
 
 
 def _app():
-    cfg = Config(token=secrets.token_urlsafe(8),
-                 db_path=Path(tempfile.gettempdir()) / "xq-test-b1.db")
+    db = Path(tempfile.gettempdir()) / "xq-test-b1.db"
+    db.unlink(missing_ok=True)   # pi 建议：防跨轮残留借旧数据
+    cfg = Config(token=secrets.token_urlsafe(8), db_path=db)
     return create_app(cfg, sim=True), cfg
 
 
