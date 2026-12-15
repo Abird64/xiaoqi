@@ -876,11 +876,29 @@ function buildLights() {
   group.add(spot);
   group.add(spot.target);
 
-  // 窗外冷光：从窗墙（z = -3）打进来
+  // 窗外冷光：从窗墙（z = -3）打进来。
+  // 日照光斑（2026-12-15 张鹏「窗户的日照光照变化」）：castShadow 开启后，
+  // 太阳方位由 daylight.js 随时间推移（晨东低 → 午高 → 昏西低），窗框投影
+  // 在地板上真的从东向西扫——这是「日照」的体感来源。1 个方向光阴影 pass
+  // 与现有 spot 同级（2026-12-07 卡顿排查的预算内：当时砍掉的是 6 面
+  // cubemap 的 PointLight 阴影，这里只加 1 面）。
   const sky = new THREE.DirectionalLight(PALETTE.skyCool, 1.0);
   sky.name = 'light-sky';
   sky.position.set(1.2, 3.4, -7.5);
+  sky.castShadow = true;
+  sky.shadow.mapSize.set(1024, 1024);
+  // 阴影相机罩住房间即可：6×6 地面 + 3m 高，正交半宽 4m 足够
+  sky.shadow.camera.left = -4;
+  sky.shadow.camera.right = 4;
+  sky.shadow.camera.top = 4;
+  sky.shadow.camera.bottom = -4;
+  sky.shadow.camera.near = 0.5;
+  sky.shadow.camera.far = 25;
+  sky.shadow.bias = -0.002;
+  sky.shadow.normalBias = 0.02;
+  sky.shadow.radius = 3;
   group.add(sky);
+  group.add(sky.target);            // target 默认 (0,0,0)，必须挂进场景才生效
 
   return group;
 }
