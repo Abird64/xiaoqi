@@ -1,13 +1,11 @@
 /**
- * 电脑屏 · 屏内应用窗 —— 界面原型场景 6「唯一软件形态容器」（UC-05/06/08/09/10）
+ * 电脑屏 · 应用浮窗 —— 界面原型场景 6「唯一软件形态容器」（UC-05/06/08/09/10）
  * owner: A（张鹏）
  *
- * 点显示器 → 镜头推近（VIEWS.monitor）→ 本模块把一块 HTML 面板贴进显示器
- * 屏幕区域（原型建议：HTML 覆盖层贴屏，不烘焙进 3D 材质——能复用 CSS）。
- *
- * 贴屏方式：每帧把 screen mesh 的 4 个角投影到屏幕坐标，外层用 clip-path
- * 裁出屏形（透视下是梯形也能贴住），内容层用包围盒 + padding 近似仿射。
- * 推近飞行期间跟随，结束后静止；用户再拖拽轨道也能跟上。
+ * 点显示器 → 镜头推近到屏面正面（VIEWS.monitor）→ 本模块弹出一块**居中浮窗**
+ * 承载应用内容，窗体自带电脑边框（厚边框读作「显示器外壳」）。
+ * （2026-12-15 用户定稿：不再把 HTML 投影贴到屏幕 mesh 上——旧方案的镜头
+ * 落点在屏背面时内容就「贴」在了背面，且投影几何复杂难维护。）
  *
  * 标签（v0.1 只做协议已有真链路的四个）：
  *   概览  GET /api/state + /api/sitting/latest —— 今日读数；协议未定义的
@@ -17,14 +15,6 @@
  *   隐私  静态口径说明 + GET /api/history 本地数据明细（最近 20 条）
  * 「设置」标签暂缺：后端无读写配置端点，等协议增补后再做（不造假开关）。
  */
-import * as THREE from 'three';
-
-const CORNERS_LOCAL = [
-  [-0.275, 0.15], // 左上（PlaneGeometry 0.55×0.30 中心在 mesh 原点）
-  [0.275, 0.15],
-  [0.275, -0.15],
-  [-0.275, -0.15],
-];
 
 const TABS = ['overview', 'settings', 'pairing', 'import', 'privacy'];
 const TAB_LABEL = { overview: '概览', settings: '设置', pairing: '配对', import: '导入', privacy: '隐私' };
@@ -41,7 +31,7 @@ function esc(s) {
   }[ch]));
 }
 
-export function createScreenPanel({ camera, renderer, onChanged } = {}) {
+export function createScreenPanel() {
   const root = document.createElement('div');
   root.className = 'screen-panel';
   root.hidden = true;
@@ -62,14 +52,10 @@ export function createScreenPanel({ camera, renderer, onChanged } = {}) {
   const bodyEl = root.querySelector('[data-body]');
   const closeEl = root.querySelector('.screen-close');
   const tabEls = [...root.querySelectorAll('[data-tab]')];
-  const winEl = root.querySelector('.screen-window');
 
-  let screenMesh = null;
   let open_ = false;
   let currentTab = 'overview';
   let tokenCache = null;
-  const cornerVecs = CORNERS_LOCAL.map(([x, y]) => new THREE.Vector3(x, y, 0));
-  const tmp = new THREE.Vector3();
 
   // ---- 数据获取（协议 v0.1 真链路）----
 
@@ -251,7 +237,6 @@ export function createScreenPanel({ camera, renderer, onChanged } = {}) {
       resultEl.textContent = resp.ok
         ? `✅ 已上报 ${Math.round(steps).toLocaleString()} 步${resp.deduped ? '（60 秒窗口内重复，服务端幂等丢弃）' : ''}`
         : `❌ 上报被拒：${resp.error || JSON.stringify(resp)}`;
-      onChanged?.('import-done');
     } catch (err) {
       resultEl.textContent = `❌ ${err.message}`;
     }
@@ -341,70 +326,29 @@ export function createScreenPanel({ camera, renderer, onChanged } = {}) {
   tabEls.forEach((el) => el.addEventListener('click', () => renderTab(el.dataset.tab)));
   closeEl.addEventListener('click', () => closePanel());
 
-  // ---- 贴屏几何：screen mesh 四角 → 屏幕坐标 ----
+  // ---- 开关 ----
 
-  function projectCorner(worldV) {
-    worldV.project(camera);
-    const w = renderer.domElement.clientWidth;
-    const h = renderer.domElement.clientHeight;
-    return [(worldV.x + 1) / 2 * w, (1 - (worldV.y + 1) / 2) * h];
-  }
-
-  // ---- 开关与贴屏几何 ----
-
-  function openWith(screenMeshArg, tab = 'overview') {
-    screenMesh = screenMeshArg;
+  function openWith(tab = 'overview') {
     open_ = true;
     root.hidden = false;
     renderTab(tab);
-    align();
-    onChanged?.('open');
   }
 
   function closePanel() {
     if (!open_) return;
     open_ = false;
     root.hidden = true;
-    onChanged?.('close');
-  }
-
-  function align() {
-    if (!open_ || !screenMesh) return;
-    screenMesh.updateWorldMatrix(true, false);
-    // cornerVecs 是本地角点常量；localToWorld 会就地改写传入向量，
-    // 必须经 tmp 拷贝后再变换，否则第二次起坐标被污染、屏窗飞走。
-    const px = cornerVecs.map((v) => {
-      tmp.copy(v);
-      screenMesh.localToWorld(tmp);
-      return projectCorner(tmp);
-    });
-    const xs = px.map((p) => p[0]);
-    const ys = px.map((p) => p[1]);
-    const left = Math.min(...xs);
-    const top = Math.min(...ys);
-    const width = Math.max(...xs) - left;
-    const height = Math.max(...ys) - top;
-    winEl.style.left = `${left}px`;
-    winEl.style.top = `${top}px`;
-    winEl.style.width = `${width}px`;
-    winEl.style.height = `${height}px`;
-    // 透视下是梯形：clip-path 按真实四角裁形，内容层在包围盒内近似仿射
-    winEl.style.clipPath = `polygon(${px.map(([x, y]) => `${x - left}px ${y - top}px`).join(', ')})`;
   }
 
   return {
-    /** 打开屏内应用窗；screenMesh 传 room 里的 NAME.screen 网格 */
+    /** 打开应用浮窗（默认落在「概览」标签） */
     open: openWith,
     close: closePanel,
-    toggle(screenMeshArg) {
-      open_ ? closePanel() : openWith(screenMeshArg);
+    toggle() {
+      open_ ? closePanel() : openWith();
     },
     get isOpen() {
       return open_;
-    },
-    /** 渲染循环每帧调用（飞行/拖拽期间跟随屏幕投影） */
-    update() {
-      if (open_) align();
     },
   };
 }

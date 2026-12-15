@@ -22,11 +22,14 @@ npm run dev       # http://localhost:5173
 
 | 物件 | 功能 | 链路 |
 |---|---|---|
-| 显示器 | 屏内应用窗：概览 / 设置 / 配对 / 导入 / 隐私 | `GET /api/state`、`GET /api/settings`、`POST /api/settings`、`GET /api/token`、`POST /api/token/reset`、`GET /api/history` |
+| 显示器 | 应用浮窗（居中浮窗 + 电脑边框，不再投影贴屏 mesh）：概览 / 设置 / 配对 / 导入 / 隐私 | `GET /api/state`、`GET /api/settings`、`POST /api/settings`、`GET /api/token`、`POST /api/token/reset`、`GET /api/history` |
 | 镜子 | 坐姿校准卡（重置基准） | `POST /api/calibration/reset` |
 | 小相机 | 隐私状态快捷浮卡 | 静态口径说明 |
 | 日历本 | 当日健康概览（推近看卡面 + 念步数/喝水） | WS phone/drink 快照 |
-| 水杯 | 标记喝水（UC-03，计数真链路） | `POST /api/ingest/drink` |
+| 水杯 | 点开**数据卡**（今日喝水 + 上次时间），卡内「记一杯」才上报（点击≠记录） | `POST /api/ingest/drink` |
+
+杯中水位承载当日次数（原型场景 4）：0 杯空杯、每杯 +1/4、4 杯满；后端未连接时保持建模初值（不造假）。
+点击物件**不再做高亮脉冲**（emissive 点暖会压住卡面文字）；物件化提醒（盆栽升级、水杯脉冲）仍保留。
 
 盆栽（步数养成）、闹钟（到点自响）、吊灯（氛围）按原型**不做点击入口**。
 
@@ -114,7 +117,7 @@ test/                steps / live 的 node 逻辑测试（不依赖浏览器）
 ## HUD 结构（XQ-009）
 
 - **左下伙伴状态卡**：深色半透明圆角卡，「伙伴状态」标签 + 状态值 + 状态点。映射：`upright→正直（健康）` 绿 / `slouch→驼背（注意）` 橙 / `desk_hunch→伏案（提醒）` 橙 / `away→离开（待机）` 灰 / `drinking→喝水（计数）` 蓝 / `unknown→检测中` 灰。XQ-006 接 WS 后替换数据源，`setState(key)`（枚举键优先，非枚举键按原文显示）/ `setConnected(connected)` 接口形式不变
-- **左上演示工具条 10 钮**（`?hud=0` 可隐藏）：`视角方式`（循环机位预设）/ `电脑设置` `配置` `导入` `隐形`（HUD 显隐）/ `镜子` `日历` `水杯` `监视` `相机`（相机 `flyTo` 飞向对应物件 + 高亮脉冲）。**演示辅助层，不承载功能入口**（入口仍是点物件）
+- **左上演示工具条 10 钮**（`?hud=1` 才显示）：`视角方式`（循环机位预设）/ `电脑设置` `配置` `导入` `隐形`（HUD 显隐）/ `镜子` `日历` `水杯` `监视` `相机`（`flyTo` 飞向对应物件）。**演示辅助层，不承载功能入口**（入口仍是点物件）
 - **右上 FPS**：小、半透明，M3-6 取证用
 - 文案一律 `textContent` 写入，禁止 `innerHTML` 拼动态内容
 
