@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 底栏「我的」：经典用户小人（圆头 + 肩膀），与微信「我」一致 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,3.8a4.2,4.2 0 1,1 0,8.4a4.2,4.2 0 0,1 0,-8.4z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,13.4c-4.2,0 -7.6,2.4 -7.6,5.3v1.5h15.2v-1.5c0,-2.9 -3.4,-5.3 -7.6,-5.3z" />
+</vector>

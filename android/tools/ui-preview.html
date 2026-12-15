@@ -1,0 +1,791 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>小栖步数 · 界面预览（三页标签栏）</title>
+<style>
+  :root {
+    /* 与 android app 的 Ui.java / colors.xml 一致 */
+    --bg: #0F1318;
+    --card: #1A212A;
+    --card2: #202933;
+    --stroke: #2A3542;
+    --text: #F1F5F7;
+    --dim: #93A0AE;
+    --dim2: #6C7987;
+    --green: #8BD97B;
+    --green-deep: #5FA85A;
+    --green-ink: #0E1A10;
+    --amber: #E0A458;
+    --red: #E2726A;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px; background: #0B0E12; color: var(--text);
+    font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  }
+
+  .page-head { max-width: 1340px; margin: 0 auto 6px; }
+  .page-head h1 { margin: 0 0 6px; font-size: 20px; }
+  .page-head p { margin: 0 0 12px; color: var(--dim); font-size: 13px; line-height: 1.6; }
+  .note {
+    display: inline-block; padding: 8px 12px; margin-bottom: 14px;
+    border: 1px solid #3A2F18; border-radius: 10px; background: #221B0F;
+    color: var(--amber); font-size: 12px; line-height: 1.6;
+  }
+  .controls { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; margin-bottom: 6px; }
+  .group { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .group > span { color: var(--dim); font-size: 12px; }
+  .chip {
+    padding: 6px 12px; border-radius: 999px; border: 1px solid var(--stroke);
+    background: var(--card); color: var(--dim); font-size: 12px; cursor: pointer;
+    font-family: inherit;
+  }
+  .chip[aria-pressed="true"] { background: #23301F; border-color: var(--green-deep); color: var(--green); }
+
+  /* ---------- 手机外框 ---------- */
+  .stage { display: flex; gap: 24px; justify-content: center; flex-wrap: wrap; margin-top: 18px; }
+  .device { width: 360px; flex: 0 0 auto; }
+  .device-label { text-align: center; color: var(--dim2); font-size: 12px; margin-bottom: 8px; letter-spacing: .06em; }
+  .phone {
+    display: flex; flex-direction: column; height: 768px; overflow: hidden;
+    background: var(--bg); border-radius: 26px; border: 1px solid #232C36;
+    box-shadow: 0 18px 50px rgba(0,0,0,.45);
+  }
+  .screen { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 18px 16px 20px; }
+  .screen::-webkit-scrollbar { width: 0; }
+
+  /* ---------- 底部标签栏 ---------- */
+  .tabbar {
+    flex: 0 0 auto; height: 62px; background: #121820;
+    display: flex; align-items: center; padding: 8px 4px;
+  }
+  .tab { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+  .tab.on .lb { color: var(--green); }
+  .tab .lb { font-size: 11px; font-weight: 700; color: var(--dim2); letter-spacing: .02em; }
+  .tab svg { width: 22px; height: 22px; color: var(--dim2); }
+  .tab.on svg { color: var(--green); }
+  /* 步数图标直接用 android res 里的 PNG（从参考图提取，形状一比一） */
+  .tab-mask {
+    width: 22px; height: 22px; background: var(--dim2);
+    -webkit-mask: url("data:image/png;base64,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") center / contain no-repeat;
+    mask: url("data:image/png;base64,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") center / contain no-repeat;
+  }
+  .tab.on .tab-mask { background: var(--green); }
+
+  /* ---------- 通用 ---------- */
+  .card {
+    background: var(--card); border: 1px solid var(--stroke); border-radius: 22px;
+    padding: 16px 18px; margin-bottom: 14px;
+  }
+  .section-title {
+    font-size: 12px; font-weight: 700; color: var(--dim);
+    letter-spacing: .12em; margin: 0 0 10px;
+  }
+  .row { display: flex; align-items: center; justify-content: space-between; padding: 6px 0; gap: 12px; }
+  .row .k { font-size: 13px; color: var(--dim); flex: 1; }
+  .row .v { font-size: 13px; font-weight: 700; color: var(--text); text-align: right; }
+  .divider { height: 1px; background: #232C36; margin: 8px 0; }
+  .pill {
+    display: inline-block; padding: 5px 10px; border-radius: 999px;
+    font-size: 12px; font-weight: 700; white-space: nowrap;
+  }
+  .pill.green { color: var(--green); background: #1C2A1C; }
+  .pill.amber { color: var(--amber); background: #2A2318; }
+  .pill.red { color: var(--red); background: #2A1B1A; }
+  .pill.dim { color: var(--dim); background: #232B35; }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 13px 16px; border-radius: 16px; border: 1px solid transparent;
+    font-size: 15px; font-weight: 700; font-family: inherit; cursor: pointer; width: 100%;
+  }
+  .btn.primary { background: var(--green); color: var(--green-ink); }
+  .btn.secondary { background: var(--card2); color: var(--text); border-color: var(--stroke); }
+  .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+  .hint { font-size: 11px; color: var(--dim2); line-height: 1.65; margin: 6px 0 0; }
+
+  /* ---------- 页头 ---------- */
+  .app-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+  .app-head h2 { margin: 0; font-size: 24px; font-weight: 700; }
+  .app-head .sub { margin: 6px 0 0; font-size: 12px; color: var(--dim); }
+
+  /* ---------- 步数页 ---------- */
+  .hero {
+    border: 1px solid #2B3946; border-radius: 30px; padding: 16px 12px 18px;
+    background: linear-gradient(140deg, #1E2A34, #141A21);
+    text-align: center; margin-bottom: 14px;
+  }
+  .hero-label { font-size: 12px; font-weight: 700; color: var(--dim); letter-spacing: .18em; }
+  .big { font-size: 48px; font-weight: 300; letter-spacing: -.02em; margin-top: 8px; }
+  .big .unit { font-size: 14px; color: var(--dim); margin-left: 6px; font-weight: 400; }
+  .goal-line { font-size: 12px; color: var(--dim); margin-top: 6px; }
+  .ring-wrap { display: flex; justify-content: center; margin: 6px 0 2px; }
+  .ring {
+    width: 210px; height: 210px; border-radius: 50%;
+    background: conic-gradient(var(--green) var(--pct, 0%), #232B35 0);
+    display: grid; place-items: center; position: relative;
+  }
+  .ring::after { content: ""; position: absolute; inset: 13px; border-radius: 50%; background: #18202A; }
+  .ring-inner { position: relative; z-index: 1; text-align: center; }
+
+  /* ---------- 使用情况页 ---------- */
+  .total-card .big2 { font-size: 40px; font-weight: 300; letter-spacing: -.02em; margin-top: 4px; }
+  .total-card .sub { font-size: 12px; color: var(--dim); margin-top: 4px; }
+
+  /* 柱状图：右侧 60 / 30 / 0 分钟刻度 + 水平虚线，参照系统「使用统计」 */
+  .chart-wrap { display: flex; align-items: stretch; height: 150px; margin-top: 6px; }
+  .chart { position: relative; flex: 1; height: 100%; margin-right: 6px; }
+  .bars { position: absolute; inset: 0; display: flex; align-items: flex-end; gap: 1px; }
+  .grid-lines { position: absolute; inset: 0; pointer-events: none; }
+  .h-line { position: absolute; left: 0; right: 0; border-top: 1px dashed rgba(147,160,174,.26); }
+  .v-line { position: absolute; top: 0; bottom: 0; border-left: 1px dashed rgba(147,160,174,.26); }
+  .bar-slot { flex: 1; display: flex; justify-content: center; align-items: flex-end; height: 100%; cursor: pointer; }
+  .bar { width: 62%; border-radius: 2.5px 2.5px 0 0; background: var(--green-deep); min-height: 0; }
+  .bar.future { background: #28313B; height: 2px; }
+  .bar.on { background: var(--green); }
+  .y-axis { width: 44px; display: flex; flex-direction: column; justify-content: space-between;
+            font-size: 8.5px; line-height: 1; color: var(--dim2); text-align: right; }
+  .y-axis span { transform: translateY(-50%); }
+  .y-axis span:first-child { transform: translateY(0); }
+  .y-axis span:last-child { transform: translateY(-100%); }
+  .bar-axis { position: relative; height: 15px; margin-top: 4px; margin-right: 50px; }
+  .bar-axis span { position: absolute; top: 2px; font-size: 9px; color: var(--dim2); transform: translateX(-50%); }
+
+  /* 点柱子弹出的小卡：这一小时用了哪些应用 */
+  .hour-pop { position: absolute; left: 0; right: 0; top: 4px; z-index: 3; display: none;
+              background: #202933; border: 1px solid #2A3542; border-radius: 14px;
+              padding: 10px 12px; box-shadow: 0 14px 34px rgba(0,0,0,.5); }
+  .hour-pop.show { display: block; }
+  .hour-pop-head { display: flex; justify-content: space-between; align-items: baseline; }
+  .hour-pop-head span { font-size: 11px; color: var(--dim); }
+  .hour-pop-head b { font-size: 15px; font-weight: 700; color: var(--green); }
+  .hour-pop-row { display: flex; align-items: center; gap: 8px; padding-top: 7px; font-size: 12px; color: var(--text); }
+  .hour-pop-row .t { margin-left: auto; color: var(--dim); font-weight: 700; }
+  .hour-pop-row .dot { width: 18px; height: 18px; border-radius: 6px; display: grid; place-items: center;
+                       font-size: 9px; font-weight: 700; color: #0E1A10; }
+
+  .rank-item { padding-top: 7px; }
+  .rank-top { display: flex; align-items: center; gap: 10px; }
+  .app-icon {
+    width: 26px; height: 26px; border-radius: 8px; flex: 0 0 auto;
+    display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #0E1A10;
+    background: #7FB2E5;
+  }
+  .rank-name { font-size: 13px; color: var(--text); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rank-time { font-size: 12px; font-weight: 700; color: var(--dim); }
+  .bar-track { height: 4px; border-radius: 999px; background: #232C35; margin-top: 6px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 999px; background: var(--green-deep); }
+
+  /* ---------- 我的页 ---------- */
+  .perm-row { display: flex; align-items: center; gap: 12px; padding: 9px 0; }
+  .perm-text { flex: 1; }
+  .perm-title { font-size: 13px; color: var(--text); }
+  .perm-desc { font-size: 11px; color: var(--dim2); margin-top: 3px; }
+  .perm-state { font-size: 12px; font-weight: 700; }
+  .ok { color: var(--green); }
+  .no { color: var(--amber); }
+
+  /* ---------- 设置页 ---------- */
+  input[type="text"], input[type="number"], select {
+    width: 100%; padding: 12px 13px; border-radius: 12px;
+    border: 1px solid var(--stroke); background: #141A21;
+    color: var(--text); font-size: 15px; font-family: inherit;
+  }
+  .field { margin: 10px 0 0; }
+  .field-label { display: block; font-size: 12px; color: var(--dim); margin: 0 0 6px; }
+  .switch-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 8px 0; }
+  .switch-row .t { font-size: 13px; }
+  .switch-row .d { font-size: 11px; color: var(--dim2); margin-top: 3px; }
+  .sw { width: 44px; height: 26px; border-radius: 999px; background: #2E4A2C; flex: 0 0 auto; position: relative; }
+  .sw::after { content: ""; position: absolute; top: 3px; left: 21px; width: 20px; height: 20px; border-radius: 50%; background: var(--green); }
+  .foot { text-align: center; font-size: 11px; color: var(--dim2); line-height: 1.8; margin: 14px 0 0; }
+</style>
+</head>
+<body>
+
+<!-- 底栏图标：与 android res/drawable/ic_tab_*.xml 的 pathData 完全一致 -->
+<svg width="0" height="0" style="position:absolute;overflow:hidden" aria-hidden="true">
+  <symbol id="ic-steps" viewBox="0 0 24 24">
+    <path fill="currentColor" d="M2.5,4.8L9.6,3.2L12.3,4.3L16.8,9.0L20.7,14.8L22.0,17.5C21.8,19.3 20.7,20.5 18.9,20.8L11.5,20.8L4.6,17.2L2.6,15.6L2.5,10.1Z"/>
+  </symbol>
+  <symbol id="ic-usage" viewBox="0 0 24 24">
+    <path fill="currentColor" d="M3.2,20.4h3.4v-6.2h-3.4z"/>
+    <path fill="currentColor" d="M8.2,20.4h3.4v-9.6h-3.4z"/>
+    <path fill="currentColor" d="M13.2,20.4h3.4v-14.2h-3.4z"/>
+    <path fill="currentColor" d="M18.2,20.4h3.4v-7.4h-3.4z"/>
+  </symbol>
+  <symbol id="ic-profile" viewBox="0 0 24 24">
+    <path fill="currentColor" d="M12,3.8a4.2,4.2 0 1,1 0,8.4a4.2,4.2 0 0,1 0,-8.4z"/>
+    <path fill="currentColor" d="M12,13.4c-4.2,0 -7.6,2.4 -7.6,5.3v1.5h15.2v-1.5c0,-2.9 -3.4,-5.3 -7.6,-5.3z"/>
+  </symbol>
+</svg>
+
+<div class="page-head">
+  <h1>小栖步数 · 三页标签栏预览</h1>
+  <p>按 <code>MainActivity</code> / <code>UsagePage</code> / <code>ProfilePage</code> 的实现复刻：单 Activity、底栏切三页、切页不重建。</p>
+  <div class="note">⚠️ 不是真实渲染：字体与控件质感有差异，只用于对齐配色、文案、信息层级。验收以 APK 实机为准。</div>
+
+  <div class="controls">
+    <div class="group">
+      <span>应用时长</span>
+      <button class="chip" data-usage="granted" aria-pressed="true">已授权</button>
+      <button class="chip" data-usage="noaccess" aria-pressed="false">未授权</button>
+    </div>
+    <div class="group">
+      <span>步数</span>
+      <button class="chip" data-steps="normal" aria-pressed="true">9,527</button>
+      <button class="chip" data-steps="empty" aria-pressed="false">无数据</button>
+    </div>
+    <div class="group">
+      <span>屏幕宽度</span>
+      <button class="chip" data-w="360" aria-pressed="true">360dp</button>
+      <button class="chip" data-w="390" aria-pressed="false">390dp</button>
+      <button class="chip" data-w="430" aria-pressed="false">430dp</button>
+    </div>
+  </div>
+</div>
+
+<div class="stage">
+
+  <!-- ========== 1. 步数 ========== -->
+  <div class="device" data-device>
+    <div class="device-label">① 步数（默认页）</div>
+    <div class="phone">
+      <div class="screen">
+        <div class="app-head">
+          <div>
+            <h2>小栖 · 步数</h2>
+            <p class="sub">把今天的脚步，带进房间</p>
+          </div>
+          <span class="pill green">计步中</span>
+        </div>
+
+        <div class="hero">
+          <div class="hero-label">今日步数</div>
+          <div class="ring-wrap">
+            <div class="ring" style="--pct:100%">
+              <div class="ring-inner">
+                <div class="big2" style="font-size:36px;font-weight:300" id="steps-num">9,527<span style="font-size:13px;color:var(--dim)"> 步</span></div>
+                <div class="goal-line" id="steps-goal">目标 8,000 步 · 119%</div>
+              </div>
+            </div>
+          </div>
+          <span class="pill green">● 已同步</span>
+          <div class="goal-line" style="margin-top:6px">刚刚同步</div>
+        </div>
+
+        <div class="btn-row" style="margin-top:0">
+          <button class="btn primary">立即同步</button>
+          <button class="btn secondary">设置</button>
+        </div>
+
+        <div class="card" style="margin-top:14px">
+          <p class="section-title">今日概览</p>
+          <div class="row"><span class="k">今日目标</span><span class="v">8,000 步</span></div>
+          <div class="row"><span class="k">完成度</span><span class="v">119% · 已达成</span></div>
+          <div class="row"><span class="k">计步方式</span><span class="v">硬件计步器</span></div>
+          <div class="row"><span class="k">后台服务</span><span class="v">运行中 · 每 5 分钟同步</span></div>
+        </div>
+
+        <div class="card">
+          <p class="section-title">同步到小栖</p>
+          <div class="row"><span class="k">电脑地址</span><span class="v" style="font-size:11px">http://10.123.148.111:8000</span></div>
+          <div class="row"><span class="k">上次同步</span><span class="v">刚刚</span></div>
+          <div class="row"><span class="k">同步结果</span><span class="v" style="color:var(--green)">HTTP 200 · 已接收</span></div>
+          <div class="row"><span class="k">设备标识</span><span class="v" style="font-size:11px">android-a1b2c3d4</span></div>
+        </div>
+
+        <div class="card">
+          <p class="section-title">运行状态</p>
+          <div class="row"><span class="k">身体活动权限</span><span class="v ok">已授权</span></div>
+          <div class="row"><span class="k">通知权限</span><span class="v ok">已授权</span></div>
+          <div class="row"><span class="k">电池优化</span><span class="v ok">已忽略（推荐）</span></div>
+          <div class="btn-row">
+            <button class="btn secondary">权限设置</button>
+            <button class="btn secondary">电池优化</button>
+          </div>
+        </div>
+
+        <p class="foot">小栖 · 步数同步 v1.2.0<br />数据只在局域网内传输</p>
+      </div>
+
+      <div class="tabbar">
+        <div class="tab on">
+          <div class="tab-mask"></div>
+          <span class="lb">步数</span>
+        </div>
+        <div class="tab">
+          <svg viewBox="0 0 24 24"><use href="#ic-usage"/></svg>
+          <span class="lb">使用情况</span>
+        </div>
+        <div class="tab">
+          <svg viewBox="0 0 24 24"><use href="#ic-profile"/></svg>
+          <span class="lb">我的</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== 2. 应用使用情况 ========== -->
+  <div class="device" data-device>
+    <div class="device-label">② 应用使用情况</div>
+    <div class="phone">
+      <div class="screen">
+        <div class="app-head">
+          <div>
+            <h2>应用使用情况</h2>
+            <p class="sub">今天用了多久，都花在哪儿</p>
+          </div>
+          <span class="pill green" id="usage-pill">今日</span>
+        </div>
+
+        <div class="card total-card">
+          <p class="section-title" style="margin-bottom:2px">今日屏幕使用</p>
+          <div class="big2" id="usage-total">2 小时 22 分</div>
+          <div class="sub" id="usage-sub">截至 16:21</div>
+        </div>
+
+        <div class="card">
+          <p class="section-title">每小时分布</p>
+          <p class="hint" style="margin:-4px 0 0">点任意一根柱子，看这个小时里各个应用的用时</p>
+          <div class="chart-wrap">
+            <div class="chart">
+              <div class="grid-lines" id="grid-lines"></div>
+              <div class="bars" id="bars"></div>
+              <div class="hour-pop" id="hour-pop">
+                <div class="hour-pop-head"><span id="pop-range">1 时 - 2 时</span><b id="pop-total">59 分钟</b></div>
+                <div id="pop-apps"></div>
+              </div>
+            </div>
+            <div class="y-axis"><span>60 分钟</span><span>30 分钟</span><span>0</span></div>
+          </div>
+          <div class="bar-axis"><span style="left:0;transform:none">0 时</span><span style="left:25%">6 时</span><span style="left:50%">12 时</span><span style="left:75%">18 时</span></div>
+          <p class="hint" id="chart-hint">桌面与系统界面已排除；灰色细条是还没到的小时。</p>
+        </div>
+
+        <div class="card">
+          <p class="section-title">使用排行</p>
+          <div id="rank-list"></div>
+          <p class="hint" id="rank-hint"></p>
+          <div class="btn-row" style="grid-template-columns:1fr">
+            <button class="btn secondary" id="usage-btn">刷新数据</button>
+          </div>
+          <p class="hint">只统计今天；数字与系统「数字健康」会有几分钟差异（灭屏、解锁瞬间的边界处理不同）。</p>
+        </div>
+      </div>
+
+      <div class="tabbar">
+        <div class="tab">
+          <div class="tab-mask"></div>
+          <span class="lb">步数</span>
+        </div>
+        <div class="tab on">
+          <svg viewBox="0 0 24 24"><use href="#ic-usage"/></svg>
+          <span class="lb">使用情况</span>
+        </div>
+        <div class="tab">
+          <svg viewBox="0 0 24 24"><use href="#ic-profile"/></svg>
+          <span class="lb">我的</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== 3. 我的 ========== -->
+  <div class="device" data-device>
+    <div class="device-label">③ 我的</div>
+    <div class="phone">
+      <div class="screen">
+        <div class="app-head">
+          <div>
+            <h2>我的</h2>
+            <p class="sub">权限、同步与设备信息</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <p class="section-title">权限管理</p>
+          <div class="row" style="padding-top:0">
+            <span class="k" style="color:var(--text);font-size:13px;font-weight:700" id="perm-summary">已授权 5 / 5</span>
+            <span class="v" style="color:var(--green);font-size:12px" id="perm-state">全部就绪</span>
+          </div>
+          <div class="btn-row" style="grid-template-columns:1fr;margin-top:10px">
+            <button class="btn secondary">管理权限</button>
+          </div>
+          <p class="hint">通知、计步、相机、电池优化、使用情况访问，5 项都在权限管理页里逐个开关。</p>
+        </div>
+
+        <div class="card">
+          <p class="section-title">同步到小栖</p>
+          <div class="row"><span class="k">后端地址</span><span class="v" style="font-size:11px">http://10.123.148.111:8000</span></div>
+          <div class="row"><span class="k">同步节奏</span><span class="v">每 5 分钟自动同步</span></div>
+          <div class="btn-row" style="grid-template-columns:1fr">
+            <button class="btn secondary">打开同步设置</button>
+          </div>
+          <p class="hint">连接地址、配对令牌、自动同步间隔、开机自启都在同步设置页。</p>
+        </div>
+
+        <div class="card">
+          <p class="section-title">关于</p>
+          <div class="row"><span class="k">设备标识</span><span class="v" style="font-size:11px">android-a1b2c3d4</span></div>
+          <div class="row"><span class="k">版本</span><span class="v">v1.2.0</span></div>
+          <p class="hint">小栖 · 步数同步。数据只在局域网内传输；应用使用情况目前仅在本机展示。</p>
+        </div>
+      </div>
+
+      <div class="tabbar">
+        <div class="tab">
+          <div class="tab-mask"></div>
+          <span class="lb">步数</span>
+        </div>
+        <div class="tab">
+          <svg viewBox="0 0 24 24"><use href="#ic-usage"/></svg>
+          <span class="lb">使用情况</span>
+        </div>
+        <div class="tab on">
+          <svg viewBox="0 0 24 24"><use href="#ic-profile"/></svg>
+          <span class="lb">我的</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== 4. 权限管理（独立页） ========== -->
+  <div class="device" data-device>
+    <div class="device-label">④ 权限管理（我的 → 管理权限）</div>
+    <div class="phone">
+      <div class="screen">
+        <div class="app-head" style="align-items:center;gap:6px">
+          <span style="font-size:26px;line-height:1;color:var(--text);padding-bottom:6px">‹</span>
+          <div>
+            <h2>权限管理</h2>
+            <p class="sub">缺哪项，哪项会变成琥珀色</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <p class="section-title">需要的能力</p>
+          <div class="row" style="padding-top:0;padding-bottom:2px">
+            <span class="k" style="color:var(--text);font-size:13px;font-weight:700" id="perm-detail-count">已授权 5 / 5</span>
+          </div>
+          <div id="perm-detail"></div>
+        </div>
+
+        <div class="btn-row" style="grid-template-columns:1fr;margin-top:0">
+          <button class="btn secondary">重新检测</button>
+        </div>
+        <p class="hint">点整行即可前往对应的系统开关。国产系统的名字不完全一样：「使用情况访问」在部分机型叫「使用情况统计」或「有权查看使用情况的应用」；「电池优化」通常在「设置 → 电池 → 更多设置」里。</p>
+        <p class="foot">独立页 · 从「我的」进入 · 返回键回到底栏页</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== 5. 设置（从步数页进入） ========== -->
+  <div class="device" data-device>
+    <div class="device-label">⑤ 设置（步数页入口 · 独立页）</div>
+    <div class="phone">
+      <div class="screen">
+        <div class="app-head">
+          <div>
+            <h2>设置</h2>
+            <p class="sub">步数 · 同步 · 演示</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <p class="section-title">连接小栖</p>
+          <div class="field">
+            <label class="field-label">电脑地址</label>
+            <input type="text" value="http://10.123.148.111:8000" />
+            <p class="hint">后端默认监听 8000 端口；手机与电脑需在同一 Wi-Fi。</p>
+          </div>
+          <div class="field">
+            <label class="field-label">配对令牌</label>
+            <input type="text" value="tP0COULDMv8Rw3AeSaDk6w" />
+          </div>
+          <div class="btn-row">
+            <button class="btn secondary">自动获取令牌</button>
+            <button class="btn secondary">测试连接</button>
+          </div>
+          <p class="hint">已连接 · 小栖后端 0.1.0 · 服务端已有 9,527 步</p>
+        </div>
+
+        <div class="card">
+          <p class="section-title">同步节奏</p>
+          <div class="field">
+            <label class="field-label">每日目标</label>
+            <input type="number" value="8000" />
+          </div>
+          <div class="field">
+            <label class="field-label">自动同步间隔</label>
+            <select><option>1 分钟</option><option selected>5 分钟</option><option>10 分钟</option></select>
+          </div>
+          <div class="switch-row">
+            <div><div class="t">自动同步</div><div class="d">按上面的间隔把今日步数推给电脑</div></div>
+            <div class="sw"></div>
+          </div>
+          <div class="switch-row">
+            <div><div class="t">开机自启</div><div class="d">重启手机后自动恢复后台计步</div></div>
+            <div class="sw"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <p class="section-title">演示与排障</p>
+          <p class="hint" style="margin-top:0">今日 9,527 步（硬件计步器）</p>
+          <div class="btn-row">
+            <button class="btn secondary">+1000 步</button>
+            <button class="btn secondary">今日清零</button>
+          </div>
+          <p class="hint">仅用于没有真机传感器时的联调；清零只清「今日」，不影响同步配置。</p>
+        </div>
+
+        <div class="btn-row" style="grid-template-columns:1fr">
+          <button class="btn primary">保存并启动</button>
+        </div>
+        <div class="btn-row" style="grid-template-columns:1fr;margin-top:10px">
+          <button class="btn secondary" style="color:var(--red)">停止后台计步</button>
+        </div>
+        <p class="foot">设备标识 android-a1b2c3d4<br />POST /api/ingest/health · X-Xiaoqi-Token</p>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+  /* ---------- 应用使用情况：两种状态 ---------- */
+  var USAGE = {
+    granted: {
+      pill: ['今日', 'green'],
+      total: '2 小时 22 分',
+      sub: '截至 16:21',
+      hours: [10, 0, 0, 0, 0, 0, 4, 55, 40, 62, 22, 30, 18, 5, 0, 8, 12, 0, 0, 0, 0, 0, 0, 0],
+      currentHour: 16,
+      apps: [
+        { n: '微信', m: '63 分钟', p: 100, c: '#7FB2E5', t: '微' },
+        { n: '抖音', m: '41 分钟', p: 65, c: '#E2726A', t: '抖' },
+        { n: '哔哩哔哩', m: '28 分钟', p: 44, c: '#8BD97B', t: 'B' },
+        { n: '小红书', m: '10 分钟', p: 16, c: '#E0A458', t: '小' },
+        { n: '知乎', m: '8 分钟', p: 13, c: '#7FB2E5', t: '知' },
+        { n: '高德地图', m: '6 分钟', p: 10, c: '#8BD97B', t: '高' }
+      ],
+      rankHint: '',
+      button: '刷新数据'
+    },
+    noaccess: {
+      pill: ['未授权', 'amber'],
+      total: '不可用',
+      sub: '截至 16:21',
+      hours: [],
+      currentHour: 0,
+      apps: [],
+      rankHint: '需要「使用情况访问权限」才能统计。点下面的按钮，在系统设置里给小栖打勾后回来即可。',
+      button: '开启使用情况权限'
+    }
+  };
+
+  var SELECTED_HOUR = -1;
+
+  /* 柱状图：Y 轴固定 0/30/60 分钟（每小时最多 60 分钟，刻度恒定才能跨小时比高低） */
+  function renderBars(state) {
+    var bars = document.getElementById('bars');
+    var grid = document.getElementById('grid-lines');
+    var pop = document.getElementById('hour-pop');
+    if (!bars) return;
+    if (pop) pop.classList.remove('show');
+    SELECTED_HOUR = -1;
+
+    var hours = state.hours || [];
+    var html = '';
+    var FULL = 60;
+    for (var h = 0; h < 24; h++) {
+      var future = !hours.length || h > state.currentHour;
+      if (future) {
+        html += '<div class="bar-slot"><div class="bar future"></div></div>';
+        continue;
+      }
+      var value = hours[h] || 0;
+      var pct = Math.min(100, value / FULL * 100);
+      var style = value > 0 ? 'height:' + Math.max(pct, 2) + '%' : 'height:0';
+      html += '<div class="bar-slot" data-hour="' + h + '"><div class="bar" style="' + style + '"></div></div>';
+    }
+    bars.innerHTML = html;
+
+    if (grid) {
+      var g = '<div class="h-line" style="top:0"></div>'
+            + '<div class="h-line" style="top:50%"></div>'
+            + '<div class="h-line" style="bottom:0"></div>';
+      for (var v = 0; v <= 24; v += 6) {
+        g += '<div class="v-line" style="left:' + (v / 24 * 100) + '%"></div>';
+      }
+      grid.innerHTML = g;
+    }
+
+    if (!hours.length) return;
+    Array.prototype.forEach.call(bars.children, function (slot) {
+      slot.addEventListener('click', function () {
+        var hour = parseInt(slot.dataset.hour, 10);
+        if (isNaN(hour) || hour > state.currentHour) return;
+        SELECTED_HOUR = hour;
+        Array.prototype.forEach.call(bars.children, function (item) {
+          var bar = item.querySelector('.bar');
+          if (bar) bar.classList.remove('on');
+        });
+        var bar = slot.querySelector('.bar');
+        if (bar) bar.classList.add('on');
+        showHourPop(state, hour);
+      });
+    });
+  }
+
+  /* 该小时的应用明细（预览用：按排行前三条按比例分摊，真实数据来自系统小时桶） */
+  function appsOfHour(state, hour) {
+    var total = (state.hours[hour] || 0);
+    if (total <= 0 || !state.apps.length) return [];
+    var pool = state.apps.slice(0, 3);
+    var weights = [0.62, 0.26, 0.12];
+    var out = [];
+    for (var i = 0; i < pool.length; i++) {
+      var m = Math.round(total * weights[i]);
+      if (m <= 0) continue;
+      out.push({ n: pool[i].n, m: m, c: pool[i].c, t: pool[i].t });
+    }
+    if (!out.length) out.push({ n: pool[0].n, m: total, c: pool[0].c, t: pool[0].t });
+    return out;
+  }
+
+  function showHourPop(state, hour) {
+    var pop = document.getElementById('hour-pop');
+    if (!pop) return;
+    var total = state.hours[hour] || 0;
+    var apps = appsOfHour(state, hour);
+    document.getElementById('pop-range').textContent = hour + ' 时 - ' + (hour + 1) + ' 时';
+    document.getElementById('pop-total').textContent = total > 0 ? total + ' 分钟' : '0 分钟';
+    var body = document.getElementById('pop-apps');
+    if (!apps.length) {
+      body.innerHTML = '<p class="hint" style="margin:8px 0 0">这一小时没有记录到前台使用。</p>';
+    } else {
+      body.innerHTML = apps.map(function (a) {
+        return '<div class="hour-pop-row"><span class="dot" style="background:' + a.c + '">' + a.t
+             + '</span><span>' + a.n + '</span><span class="t">' + a.m + ' 分钟</span></div>';
+      }).join('');
+    }
+    pop.classList.add('show');
+  }
+
+  function renderRank(state) {
+    var list = document.getElementById('rank-list');
+    var hint = document.getElementById('rank-hint');
+    if (!list) return;
+    list.innerHTML = state.apps.map(function (a) {
+      return '<div class="rank-item"><div class="rank-top">' +
+        '<div class="app-icon" style="background:' + a.c + '">' + a.t + '</div>' +
+        '<span class="rank-name">' + a.n + '</span>' +
+        '<span class="rank-time">' + a.m + '</span></div>' +
+        '<div class="bar-track"><div class="bar-fill" style="width:' + a.p + '%"></div></div></div>';
+    }).join('');
+    hint.textContent = state.rankHint || '';
+    hint.style.display = state.rankHint ? 'block' : 'none';
+  }
+
+  function renderUsage(key) {
+    var state = USAGE[key];
+    var pill = document.getElementById('usage-pill');
+    var total = document.getElementById('usage-total');
+    var sub = document.getElementById('usage-sub');
+    var button = document.getElementById('usage-btn');
+    if (pill) { pill.textContent = state.pill[0]; pill.className = 'pill ' + state.pill[1]; }
+    if (total) {
+      total.textContent = state.total;
+      total.style.color = key === 'noaccess' ? 'var(--amber)' : 'var(--green)';
+    }
+    if (sub) sub.textContent = state.sub;
+    if (button) button.textContent = state.button;
+    renderBars(state);
+    renderRank(state);
+    // 「使用情况访问」是否授权，会同时影响权限管理页第 5 项与我的页摘要
+    renderPerms(key === 'granted');
+  }
+
+  document.querySelectorAll('[data-usage]').forEach(function (chip) {
+    chip.addEventListener('click', function () {
+      document.querySelectorAll('[data-usage]').forEach(function (other) {
+        other.setAttribute('aria-pressed', 'false');
+      });
+      chip.setAttribute('aria-pressed', 'true');
+      renderUsage(chip.dataset.usage);
+    });
+  });
+
+  /* ---------- 步数页：有数据 / 无数据 ---------- */
+  document.querySelectorAll('[data-steps]').forEach(function (chip) {
+    chip.addEventListener('click', function () {
+      document.querySelectorAll('[data-steps]').forEach(function (other) {
+        other.setAttribute('aria-pressed', 'false');
+      });
+      chip.setAttribute('aria-pressed', 'true');
+      var empty = chip.dataset.steps === 'empty';
+      var num = document.getElementById('steps-num');
+      var goal = document.getElementById('steps-goal');
+      if (num) num.innerHTML = empty ? '0<span style="font-size:13px;color:var(--dim)"> 步</span>' : '9,527<span style="font-size:13px;color:var(--dim)"> 步</span>';
+      if (goal) goal.textContent = empty ? '目标 8,000 步 · 0%' : '目标 8,000 步 · 119%';
+    });
+  });
+
+  /* ---------- 权限清单（我的页只显示摘要，明细在权限管理页） ---------- */
+  var PERMS = [
+    ['通知权限', '常驻通知与同步状态'],
+    ['身体活动（计步）', '读取计步传感器'],
+    ['相机（扫码）', '扫电脑上的配对二维码'],
+    ['电池优化白名单', '锁屏后不被系统清理'],
+    ['使用情况访问', '统计应用使用时长']
+  ];
+
+  function renderPerms(usageGranted) {
+    var detail = document.getElementById('perm-detail');
+    var granted = 0;
+    var html = '';
+    PERMS.forEach(function (p, i) {
+      var on = i < 4 ? true : !!usageGranted;
+      if (on) granted++;
+      html += '<div class="perm-row" style="border-bottom:1px solid #232C36">' +
+        '<div class="perm-text"><div class="perm-title">' + p[0] + '</div>' +
+        '<div class="perm-desc">' + p[1] + '</div></div>' +
+        '<span class="perm-state ' + (on ? 'ok' : 'no') + '">' + (on ? '已授权' : '未授权') + '</span></div>';
+    });
+    if (detail) detail.innerHTML = html;
+
+    var detailCount = document.getElementById('perm-detail-count');
+    if (detailCount) {
+      detailCount.textContent = '已授权 ' + granted + ' / 5';
+      detailCount.style.color = granted === 5 ? 'var(--text)' : 'var(--amber)';
+    }
+    var summary = document.getElementById('perm-summary');
+    if (summary) summary.textContent = '已授权 ' + granted + ' / 5';
+    var state = document.getElementById('perm-state');
+    if (state) {
+      state.textContent = granted === 5 ? '全部就绪' : '缺 ' + (5 - granted) + ' 项';
+      state.style.color = granted === 5 ? 'var(--green)' : 'var(--amber)';
+    }
+  }
+
+  /* ---------- 宽度 ---------- */
+  document.querySelectorAll('[data-w]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      document.querySelectorAll('[data-w]').forEach(function (other) {
+        other.setAttribute('aria-pressed', 'false');
+      });
+      btn.setAttribute('aria-pressed', 'true');
+      var w = btn.dataset.w;
+      document.querySelectorAll('[data-device]').forEach(function (d) { d.style.width = w + 'px'; });
+    });
+  });
+
+  /* 初始化 */
+  renderUsage('granted');
+  document.getElementById('chart-hint').textContent = '桌面与系统界面已排除；灰色细条是还没到的小时。';
+</script>
+</body>
+</html>
