@@ -38,6 +38,7 @@ import { createScreenPanel } from './screen-panel.js';
 import { createPlantGrowth } from './scene/plant-growth.js';
 
 const params = new URLSearchParams(location.search);
+const FLAGS = { free: params.get('free') === '1' }; // relaxPolar/restorePolar 与 viewer 共用的 free 判定
 // 数值型 URL 参数：缺省 / 非数字 → undefined（沿用默认机位）
 const num = (key) => {
   const raw = params.get(key);
@@ -67,7 +68,7 @@ const viewer = createViewer(canvas, {
   azimuth: num('az'),
   elevation: num('el'),
   distance: num('dist'),
-  free: params.get('free') === '1', // 解除视角扇区锁（调试/取证用）
+  free: FLAGS.free, // 解除视角扇区锁（调试/取证用；relaxPolar 同源）
 });
 
 // ---- 房间 ----
@@ -320,7 +321,7 @@ const TOOL_MAP = {
   // （pulse 删后 target 已是死字段：全表不再带 target）
   // 日历的 toast 不再写死：点它时读当前步数快照（见 calendarToast）
   calendar: { view: 'calendar', toast: null },
-  mug:      { view: 'mug',      toast: '水杯 · 数据卡看今日喝水，「记一杯」才记录' },
+  mug:      { view: 'mug',      card: 'drink', toast: '水杯 · 数据卡看今日喝水，「记一杯」才记录' },
   camera:   { view: 'camera',   toast: '演示占位 · 小相机 = 隐私状态快捷入口（UC-10）' },
 };
 
@@ -329,6 +330,34 @@ const startView = params.get('view');
 if (startView && VIEWS[startView]) {
   viewer.flyTo(VIEWS[startView].pos, VIEWS[startView].tgt, 1);
   relaxPolar(startView); // 特写机位俯角深于轨道上限，不同步放宽会被 update() 拍下来
+  if (startView === 'monitor') fadePartnerForMonitor(true); // 直达 monitor 与点击路径同待遇
+}
+
+// monitor 特写时伙伴淡出（pi 三验方案 A）：pi 几何证明「看全屏不碰伙伴」
+// 无解——屏 0.66×0.43 要 ≥0.56m 距离 → x≤-1.88 正好落在伙伴头里（头前沿
+// x≈-1.75）。演示桌前视角时把伙伴整体淡到 8% 再回来，material 共享所以
+// 按材质去重（traverse 会重复碰到同一材质）。
+let partnerFadeUntil = 0;
+function setPartnerFade(target) {
+  const mats = new Set();
+  partner.group.traverse((o) => {
+    if (o.isMesh && o.material) mats.add(o.material);
+  });
+  const list = [...mats];
+  if (!list.length) return;
+  list.forEach((m) => {
+    m.transparent = true;
+    m.opacity = target;
+  });
+}
+function fadePartnerForMonitor(on) {
+  if (on) {
+    partnerFadeUntil = performance.now() + 300; // 淡出动画窗口，每帧向目标推进
+    setPartnerFade(0.08);
+  } else {
+    partnerFadeUntil = 0;
+    setPartnerFade(1);
+  }
 }
 
 /** 物件高亮脉冲：把组内所有带 emissive 的材质临时点暖，1100ms 后原样还原 */
@@ -406,9 +435,15 @@ function normalizeDrink(d) {
   if (!d) return d;
   const last = Number(d.last_ts);
   if (!Number.isFinite(last) || last <= 0) return d;
-  const midnight = new Date();
-  midnight.setHours(0, 0, 0, 0);
-  return last < midnight.getTime() ? { count_today: 0, last_ts: d.last_ts } : d;
+  // pi 三验：本地午夜在非 UTC+8 时区的浏览器会把「今天喝的」误清成 0。
+  // 后端分日口径是 UTC+8 墙钟（见 GET /api/history 注释），前端对齐：
+  // 取 UTC+8 的今天 0 点对应的真实时刻做分界。
+  const now = new Date();
+  const utc8Now = now.getTime() + (now.getTimezoneOffset() + 480) * 60000;
+  const utc8Midnight = new Date(utc8Now);
+  utc8Midnight.setHours(0, 0, 0, 0);
+  const boundary = utc8Midnight.getTime() - (now.getTimezoneOffset() + 480) * 60000;
+  return last < boundary ? { count_today: 0, last_ts: d.last_ts } : d;
 }
 
 function renderCalendarDrink() {
@@ -442,16 +477,21 @@ function updateMugWater(d) {
 
 // 工具条/点物件共用的极角放宽：特写机位俯角可能深于轨道上限 minPolarAngle
 // 1.115（水杯要 55° 俯角才看得到杯内液面）。落地时放宽、拉远时恢复。
+// 12-15 pi 三验抓的单位 bug：atan2 返回的是弧度，minPolarAngle 也是弧度，
+// 之前「90 - pitch」按度算永远落 88~90° → min(1.115, ·) 恒取 1.115，函数成
+// no-op（?view=mug 实测被轨道拍回）。极角 = π/2 − 仰角，直接弧度相减。
 function relaxPolar(view) {
+  if (FLAGS.free) return; // ?free=1 极角已全开（0.01），别再覆盖——与 minDistance 同坑
   const v = VIEWS[view];
   const dxz = Math.hypot(v.pos[0] - v.tgt[0], v.pos[2] - v.tgt[2]);
-  const pitch = Math.atan2(v.pos[1] - v.tgt[1], dxz); // 仰角，度
-  const needed = THREE.MathUtils.degToRad(90 - pitch) - 0.01;
+  const elevation = Math.atan2(v.pos[1] - v.tgt[1], dxz); // 仰角，弧度
+  const needed = Math.PI / 2 - elevation - 0.01;
   // 只放宽不收紧：低仰角机位（desk/chair）算出的 needed 比轨道默认更严，
   // 那不是本函数的职责——取 min 保证 minPolarAngle 只会变松。
   viewer.controls.minPolarAngle = Math.min(1.115, Math.max(0.01, needed));
 }
 function restorePolar() {
+  if (FLAGS.free) return;
   viewer.controls.minPolarAngle = 1.115; // 与 viewer.js 构造值一致（天花板线）
 }
 
@@ -470,10 +510,11 @@ function handleTool(tool) {
   }
   const m = TOOL_MAP[tool];
   if (!m) return;
-  const v = VIEWS[m.view];
-  viewer.flyTo(v.pos, v.tgt);
-  relaxPolar(m.view);
-  currentView = m.view;
+  goView(m.view); // 统一走 goView：relaxPolar / monitor 伙伴淡出 / currentView 一处管
+  if (m.card) {
+    hud.showCard(m.card);
+    if (m.card === 'drink') hud.setDrinkCard(normalizeDrink(drink));
+  }
   hud.showToast(tool === 'calendar' ? calendarToast() : m.toast);
 }
 
@@ -590,6 +631,8 @@ function goView(name) {
   viewer.flyTo(v.pos, v.tgt);
   if (name === 'default') restorePolar(); // 拉远：恢复天花板线极角口径
   else relaxPolar(name);
+  if (name === 'monitor') fadePartnerForMonitor(true); // 工具条/视角循环进 monitor 同样淡出
+  else fadePartnerForMonitor(false);
   currentView = name;
 }
 
@@ -635,6 +678,7 @@ createInteract(canvas, {
     }
     if (action.view) goView(action.view);
     if (action.panel === 'computer') {
+      fadePartnerForMonitor(true); // 桌前正视位相机在伙伴头侧，特写期间淡出（pi 三验方案 A）
       screenPanel.open();
     } else if (action.card) {
       hud.showCard(action.card);

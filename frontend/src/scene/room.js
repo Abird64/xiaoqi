@@ -627,7 +627,7 @@ function buildMug() {
   body.name = 'mug-body';
   body.position.y = 0.05;
   body.renderOrder = 3;
-  body.castShadow = true;
+  body.castShadow = false; // pi 三验：透明壳投实影，桌面上出现一坨假杯影
   group.add(body);
 
   const bottom = new THREE.Mesh(new THREE.CircleGeometry(0.035, 18), glassMat);
