@@ -96,13 +96,26 @@ export function createScreenPanel({ camera, renderer, onChanged } = {}) {
     // 喝水（协议 v0.2 增 2）：drink.count_today 缺失 = 后端未实现 → 显「—」不补 0（A-04）
     const cups = state?.drink && Number.isFinite(Number(state.drink.count_today))
       ? Number(state.drink.count_today) : null;
+    // 坐姿当日统计（协议 v0.2 增 3）：sitting_today 缺失 = 后端未实现 → 显「—」不补 0。
+    // 前端只做展示格式化（秒→时分），不二次换算口径；久坐时长 = 三种坐姿态之和（away 不算）
+    const st = state?.sitting_today;
+    const sittingTotal = st
+      ? (Number(st.upright_sec) || 0) + (Number(st.slouch_sec) || 0) + (Number(st.desk_hunch_sec) || 0)
+      : null;
+    const sittingText = sittingTotal === null ? null
+      : sittingTotal >= 3600 ? `${Math.floor(sittingTotal / 3600)}小时${Math.round((sittingTotal % 3600) / 60)}分`
+      : `${Math.round(sittingTotal / 60)}分钟`;
+    const sinceHms = st?.since_ts ? new Date(st.since_ts).toTimeString().slice(0, 5) : null;
     const rows = [
       ['今日步数', steps ? `${esc(steps)} 步` : '无数据', steps ? (phoneStale ? '已断流（超 15 分钟未上报）' : `手机同步 ${esc(synced)}`) : '等待手机同步'],
       ['伙伴状态', pose ? (POSE_LABEL[pose] || esc(pose)) : '—', '由服务端状态机驱动'],
       ['坐姿校准', calibrated === true ? '已校准' : calibrated === false ? '未校准' : '—', '点墙上镜子可重新校准'],
       ['最近坐姿抽检', sit?.state ? (POSE_LABEL[sit.state] || esc(String(sit.state))) : '等待首检', '60 秒一轮 · 独立通道'],
       ['喝水次数', cups !== null ? `${cups} 杯` : '—', cups !== null ? '点桌上的水杯记录（UC-03）' : '计数接口待协议增补'],
-      ['久坐时长', '—', '统计接口待协议增补'],
+      ['久坐时长', sittingText !== null ? esc(sittingText) : '—',
+        sittingText !== null
+          ? `起身 ${esc(String(Number(st.standup_count) || 0))} 次${sinceHms ? ` · 自 ${esc(sinceHms)} 统计` : ''}`
+          : '统计接口待协议增补'],
     ];
     bodyEl.innerHTML = `
       <table class="sp-table">
@@ -131,10 +144,27 @@ export function createScreenPanel({ camera, renderer, onChanged } = {}) {
         <li>或用安卓 App 扫后端控制台二维码自动配对</li>
         <li>上报协议：<code>POST /api/ingest/health</code> + 头 <code>X-Xiaoqi-Token</code></li>
       </ol>
-      <p class="sp-lead">配对令牌（重置令牌功能待协议增补）：</p>
+      <p class="sp-lead">配对令牌（重置后旧令牌立即失效，手机需重新扫码/手填）：</p>
       <pre class="sp-token">${esc(t.token || '（未返回）')}</pre>
-      <p class="sp-note">局域网课程演示定位 · 后端只监听本机 0.0.0.0:8000</p>
+      <button type="button" class="sp-btn" data-reset-token>重置令牌（UC-08）</button>
+      <p class="sp-note" data-reset-note>仅本机可重置（局域网设备调用返回 403）</p>
     `;
+    bodyEl.querySelector('[data-reset-token]').addEventListener('click', async (e) => {
+      const noteEl = bodyEl.querySelector('[data-reset-note]');
+      if (!window.confirm('重置后旧令牌立即失效，手机端需要重新扫码/手填配对。确定重置？')) return;
+      noteEl.textContent = '重置中…';
+      try {
+        const r = await fetch('/api/token/reset', { method: 'POST' }).then((x) => x.json());
+        if (r.ok) {
+          tokenCache = { token: r.token };      // 就地换缓存，重渲染出新令牌
+          renderPairing();
+        } else {
+          noteEl.textContent = `重置失败：${r.error || '未知错误'}（本机浏览器应可重置，异常请查后端）`;
+        }
+      } catch (err) {
+        noteEl.textContent = `重置失败：${err.message}`;
+      }
+    });
   }
 
   function renderImport() {

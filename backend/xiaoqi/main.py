@@ -4,9 +4,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import secrets
 from pathlib import Path
 
-from fastapi import (FastAPI, HTTPException, Query, WebSocket,
+from fastapi import (FastAPI, HTTPException, Query, Request, WebSocket,
                      WebSocketDisconnect)
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -19,6 +20,7 @@ from .rules.calibration import Calibration
 from .rules.posture_rules import PostureRules
 from .state.machine import PoseStateMachine
 from .store.db import Store
+from .store.sitting_today import SittingToday
 from .vision.camera import SimThread
 from .vision.spot_check import SpotCheckThread
 
@@ -36,7 +38,16 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
         loop = asyncio.get_running_loop()
         hub.bind_loop(loop)
         store = Store(cfg.db_path)
-        hub.set_persist(store.write_event)
+
+        async def persist_and_stats(event: dict):
+            # 坐姿当日统计（增 3）与落库吃同一事件流；统计挂了不能打断落库
+            try:
+                sitting_today.feed(event)
+            except Exception:
+                log.exception("坐姿统计失败")
+            store.write_event(event)
+
+        hub.set_persist(persist_and_stats)
         app.state.store, app.state.cfg = store, cfg
 
         # ---- 姿态源（D-016：抽检是唯一真实姿态源，没有 MediaPipe 实时链可退）----
@@ -104,8 +115,10 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
     calib = Calibration()
     phone = PhoneIngest(cfg, hub)
     drinks = DrinkIngest(hub, dedup_window_sec=cfg.dedup_window_sec)
+    sitting_today = SittingToday()
     app.state.hub, app.state.rules, app.state.machine = hub, rules, machine
-    app.state.calib, app.state.phone, app.state.drinks = calib, phone, drinks
+    app.state.calib, app.state.phone = calib, phone
+    app.state.drinks, app.state.sitting_today = drinks, sitting_today
 
     app.include_router(build_router(cfg, hub, phone, drinks))
 
@@ -133,6 +146,7 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
         # 这里直接展开一份保证 REST 首查即有（WS hello 走 hub.snapshot 已含）。
         return {"v": 1, "type": "state", "ts": now_ms(), **hub.snapshot(),
                 "drink": drinks.snapshot(),
+                "sitting_today": sitting_today.snapshot(),
                 "capabilities_ready": {
                     "calibrated": calib.done,
                     "camera_error": (getattr(app.state.source, "last_error", None)
@@ -233,6 +247,23 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
         return {"token": cfg.token,
                 "endpoint": f"/api/ingest/health",
                 "example_header": f"X-Xiaoqi-Token: {cfg.token}"}
+
+    LOOPBACK_HOSTS = {"127.0.0.1", "::1"}
+
+    @app.post("/api/token/reset")
+    async def token_reset(request: Request):
+        """重置配对令牌（UC-08，协议 v0.2 增 5）。
+
+        仅本机回环可调——重置属高敏操作，局域网内任意设备不应能重置
+        （电脑屏「配对」标签的重置按钮在浏览器里走 127.0.0.1，天然满足）。
+        旧令牌立即失效：手机端再上报会 401 BAD_TOKEN，需重新扫码/手填。
+        """
+        host = request.client.host if request.client else ""
+        if host not in LOOPBACK_HOSTS:
+            return JSONResponse(status_code=403,
+                                content={"ok": False, "error": "LOOPBACK_ONLY"})
+        cfg.token = secrets.token_urlsafe(16)   # 与 load_config 同一生成器
+        return {"ok": True, "token": cfg.token}
 
     # ---------- 前端静态托管（交付形态：一条命令起全部）----------
     if cfg.frontend_dist:
