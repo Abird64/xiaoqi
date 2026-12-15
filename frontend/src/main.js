@@ -32,6 +32,7 @@ import { createCalendarFace } from './scene/calendarFace.js';
 import { createLive } from './live.js';
 import { setupStudio } from './studio.js';
 import { describePhone } from './steps.js';
+import { normalizeDrink } from './drink-day.js';
 import { createInteract } from './interact.js';
 import { createDaylight } from './daylight.js';
 import { createScreenPanel } from './screen-panel.js';
@@ -436,23 +437,6 @@ async function markDrank() {
  * 但 WS 只在喝水时广播、不会主动推 drink=0——按 0 杯展示，别让昨天的
  * 4 杯留过午夜（pi 复核低危项）。后端不支持 drink（无 last_ts）时原样透传。
  */
-function normalizeDrink(d) {
-  if (!d) return d;
-  const last = Number(d.last_ts);
-  if (!Number.isFinite(last) || last <= 0) return d;
-  // pi 三验：本地午夜在非 UTC+8 时区的浏览器会把「今天喝的」误清成 0。
-  // 后端分日口径是 UTC+8 墙钟（见 GET /api/history 注释），前端对齐。
-  // pi 终验补充：原先「offset+480 加减配对」的式子只在 UTC+8 本机成立
-  // （setHours 清的是宿主钟面零点）。通用式：把时刻平移 +8h 得 UTC+8
-  // 墙钟面 → setUTCHours(0) 清钟面零点 → 平移回真实时刻。
-  const now = new Date();
-  const shifted = now.getTime() + 8 * 3600e3;
-  const shiftedMidnight = new Date(shifted);
-  shiftedMidnight.setUTCHours(0, 0, 0, 0);
-  const boundary = shiftedMidnight.getTime() - 8 * 3600e3;
-  return last < boundary ? { count_today: 0, last_ts: d.last_ts } : d;
-}
-
 function renderCalendarDrink() {
   const d = normalizeDrink(drink);
   hud.setDrink(d);
