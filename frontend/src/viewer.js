@@ -150,10 +150,13 @@ export function createViewer(canvas, { azimuth, elevation, distance, free } = {}
         // 特写机位半径可小于轨道下限 2.2（点物件推近）：update() 下一帧会把
         // radius 钳回 minDistance，相机被弹出去。按本程落点半径放宽下限，
         // 拉远回房间（default，3.8）时自然恢复 2.2 的防怼脸口径。
-        controls.minDistance = Math.min(
-          BASE_MIN_DISTANCE,
-          Math.max(0.3, flight.toPos.distanceTo(flight.toTgt)),
-        );
+        // ?free=1 调试模式下 minDistance=0.1，不覆盖。
+        if (!free) {
+          controls.minDistance = Math.min(
+            BASE_MIN_DISTANCE,
+            Math.max(0.3, flight.toPos.distanceTo(flight.toTgt)),
+          );
+        }
         flight = null;
         controls.enabled = true;
       }

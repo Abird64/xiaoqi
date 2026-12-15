@@ -237,7 +237,6 @@ export function createScreenPanel() {
       resultEl.textContent = resp.ok
         ? `✅ 已上报 ${Math.round(steps).toLocaleString()} 步${resp.deduped ? '（60 秒窗口内重复，服务端幂等丢弃）' : ''}`
         : `❌ 上报被拒：${resp.error || JSON.stringify(resp)}`;
-      onChanged?.('import-done');
     } catch (err) {
       resultEl.textContent = `❌ ${err.message}`;
     }
