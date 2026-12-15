@@ -16,6 +16,7 @@ from .config import Config, load_config
 from .hub import Hub, now_ms
 from .ingest.phone import PhoneIngest, build_router
 from .ingest.drink import DrinkIngest
+from .rules.reminder import ReminderEngine
 from .rules.calibration import Calibration
 from .rules.posture_rules import PostureRules
 from .state.machine import PoseStateMachine
@@ -89,11 +90,19 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
                     except Exception:
                         hub._clients.discard(ws)   # noqa: SLF001
 
+        # 提醒引擎（增 4）：sim 也跑（演示提醒链路）；cfg 共享对象，POST /api/settings
+        # 改字段即生效（BR-13），引擎每轮读 cfg。
+        reminders.start()
+        app.state.reminders = reminders
+
         hb = asyncio.create_task(heartbeat())
         try:
             yield
         finally:
             hb.cancel()
+            reminders.stop()
+            if reminders.is_alive():
+                reminders.join(timeout=2)
             # 只有真正 start() 过的线程才 join：模型缺失时抽检线程从未启动，
             # 无条件 join 会抛 RuntimeError 把整个关闭流程带崩（TestClient 直接报错）。
             if spot is not None:
@@ -114,13 +123,105 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
     machine = PoseStateMachine(cfg)
     calib = Calibration()
     phone = PhoneIngest(cfg, hub)
+    # ReminderEngine 在 drinks 之后构造，但 drinks.on_accepted 要回调引擎——
+    # 先建引擎占位再回填（两对象互不依赖构造参数，赋值即可，无环）。
     drinks = DrinkIngest(hub, dedup_window_sec=cfg.dedup_window_sec)
     sitting_today = SittingToday()
+    reminders = ReminderEngine(cfg, hub, drinks)
+    drinks.on_accepted = reminders.reset_water
     app.state.hub, app.state.rules, app.state.machine = hub, rules, machine
     app.state.calib, app.state.phone = calib, phone
-    app.state.drinks, app.state.sitting_today = drinks, sitting_today
+    app.state.drinks = drinks
+    app.state.sitting_today, app.state.reminders = sitting_today, reminders
 
     app.include_router(build_router(cfg, hub, phone, drinks))
+
+    @app.get("/api/settings")
+    async def get_settings():
+        """增 4（UC-05）：当前生效配置。协议字段 ↔ Config 字段换算在此，前端拿到的
+        就是协议形态（分钟制）。"""
+        return {"ok": True,
+                "settings": {
+                    "drink_interval_min": round(cfg.water_sec / 60),
+                    "standup_interval_min": round(cfg.standup_sec / 60),
+                    "posture_debounce_sec": cfg.debounce_default,
+                    # GET 回填值必须落在 POST 校验范围内（否则「保存不改任何东西」
+                    # 也会 400——首测就踩了：config.yaml away_sec=4.0 < 下限 5）
+                    "standup_reset_sec": max(5, round(cfg.debounce_for("away"))),
+                    "camera_enabled": cfg.camera_enabled,
+                    "quiet_hours": cfg.quiet_hours,
+                }}
+
+    SETTINGS_INT_FIELDS = {           # 协议字段 → (cfg 属性, 换算, 范围)
+        "drink_interval_min": ("water_sec", 60, 1, 720),
+        "standup_interval_min": ("standup_sec", 60, 1, 720),
+        "posture_debounce_sec": ("debounce_default", 1, 0, 60),
+        "standup_reset_sec": ("__debounce_away", 1, 5, 3600),
+    }
+
+    @app.post("/api/settings")
+    async def post_settings(request: Request):
+        """增 4：字段级可选更新，改配置即生效（BR-13）。
+
+        camera_enabled 热更会牵扯摄像头线程启停——不假装：值变化时照常写入
+        并返回 pending_restart=True，前端提示重启生效（诚实口径）。
+        """
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse(status_code=400,
+                                content={"ok": False, "error": "INVALID_JSON"})
+        if not isinstance(body, dict):
+            return JSONResponse(status_code=400,
+                                content={"ok": False, "error": "INVALID_JSON"})
+        applied, pending_restart = [], False
+
+        for field, value in body.items():
+            if field == "quiet_hours":
+                if value is None or (isinstance(value, dict)
+                                     and _valid_hhmm(value.get("from"))
+                                     and _valid_hhmm(value.get("to"))):
+                    cfg.quiet_hours = ({"from": value["from"], "to": value["to"]}
+                                       if value else None)
+                    applied.append(field)
+                else:
+                    return JSONResponse(status_code=400, content={
+                        "ok": False, "error": "INVALID_FIELD", "field": field})
+            elif field == "camera_enabled":
+                if isinstance(value, bool):
+                    if value != cfg.camera_enabled:
+                        cfg.camera_enabled = value
+                        pending_restart = True
+                    applied.append(field)
+                else:
+                    return JSONResponse(status_code=400, content={
+                        "ok": False, "error": "INVALID_FIELD", "field": field})
+            elif field in SETTINGS_INT_FIELDS:
+                attr, mul, lo, hi = SETTINGS_INT_FIELDS[field]
+                if isinstance(value, bool) or not isinstance(value, (int, float)) \
+                        or not (lo <= value <= hi):
+                    return JSONResponse(status_code=400, content={
+                        "ok": False, "error": "INVALID_FIELD", "field": field})
+                seconds = int(round(value * mul))
+                if attr == "__debounce_away":
+                    cfg.debounce["away"] = float(seconds)
+                else:
+                    setattr(cfg, attr, seconds)
+                applied.append(field)
+            else:
+                return JSONResponse(status_code=400, content={
+                    "ok": False, "error": "UNKNOWN_FIELD", "field": field})
+
+        return {"ok": True, "applied": applied,
+                "pending_restart": pending_restart}
+
+    def _valid_hhmm(v) -> bool:
+        """HH:MM 24h 制，含范围校验（25:00 形状合法但语义非法）。"""
+        import re as _re
+        if not (isinstance(v, str) and _re.fullmatch(r"\d{2}:\d{2}", v)):
+            return False
+        h, m = int(v[:2]), int(v[3:])
+        return 0 <= h < 24 and 0 <= m < 60
 
     # ---------- WebSocket ----------
     @app.websocket("/ws")

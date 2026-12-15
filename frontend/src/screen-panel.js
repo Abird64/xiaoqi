@@ -26,8 +26,8 @@ const CORNERS_LOCAL = [
   [-0.275, -0.15],
 ];
 
-const TABS = ['overview', 'pairing', 'import', 'privacy'];
-const TAB_LABEL = { overview: '概览', pairing: '配对', import: '导入', privacy: '隐私' };
+const TABS = ['overview', 'settings', 'pairing', 'import', 'privacy'];
+const TAB_LABEL = { overview: '概览', settings: '设置', pairing: '配对', import: '导入', privacy: '隐私' };
 
 /** 协议 §4.1 pose_state 枚举的中文展示（协议冻结，6 值稳定；未知值按原文显示） */
 const POSE_LABEL = {
@@ -253,10 +253,80 @@ export function createScreenPanel({ camera, renderer, onChanged } = {}) {
 
   // ---- 标签切换 ----
 
+  // ---- 设置标签（协议 v0.2 增 4 · UC-05）：GET 回填 → 字段级 POST，改配置即生效（BR-13）----
+  async function renderSettings() {
+    bodyEl.innerHTML = '<p class="sp-loading">读取中…</p>';
+    let s;
+    try {
+      const r = await fetch('/api/settings');
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      s = (await r.json()).settings;
+    } catch (err) {
+      bodyEl.innerHTML = `<p class="sp-loading">设置读取失败：${esc(err.message)}</p>`;
+      return;
+    }
+    const qh = s.quiet_hours || {};
+    bodyEl.innerHTML = `
+      <table class="sp-table sp-settings">
+        <tr><td>喝水提醒间隔</td><td><input class="sp-input" data-set="drink_interval_min" type="number" min="1" max="720" value="${esc(String(s.drink_interval_min ?? 60))}"> 分钟</td></tr>
+        <tr><td>起身提醒间隔</td><td><input class="sp-input" data-set="standup_interval_min" type="number" min="1" max="720" value="${esc(String(s.standup_interval_min ?? 45))}"> 分钟</td></tr>
+        <tr><td>姿态防抖</td><td><input class="sp-input" data-set="posture_debounce_sec" type="number" min="0" max="60" step="0.5" value="${esc(String(s.posture_debounce_sec ?? 3))}"> 秒</td></tr>
+        <tr><td>起身计时重置</td><td><input class="sp-input" data-set="standup_reset_sec" type="number" min="5" max="3600" value="${esc(String(s.standup_reset_sec ?? 60))}"> 秒</td></tr>
+        <tr><td>静默时段</td><td>
+          <input class="sp-input" data-qh="from" type="time" value="${esc(qh.from || '22:00')}"> 至
+          <input class="sp-input" data-qh="to" type="time" value="${esc(qh.to || '07:00')}">
+          <label class="sp-quiet-off"><input type="checkbox" data-qh="off" ${s.quiet_hours ? '' : 'checked'}> 不启用</label>
+        </td></tr>
+        <tr><td>摄像头</td><td><label><input type="checkbox" data-set="camera_enabled" ${s.camera_enabled ? 'checked' : ''}> 启用（改动需重启后端生效）</label></td></tr>
+      </table>
+      <button type="button" class="sp-btn" data-save-settings>保存设置</button>
+      <p class="sp-note" data-settings-note>保存即生效（BR-13）；静默时段内只压声音，视觉照常（BR-06）</p>
+    `;
+    bodyEl.querySelector('[data-save-settings]').addEventListener('click', async (e) => {
+      const note = bodyEl.querySelector('[data-settings-note]');
+      const num = (sel, fallback) => {
+        const v = Number(bodyEl.querySelector(sel).value);
+        return Number.isFinite(v) ? v : fallback;
+      };
+      const qhOff = bodyEl.querySelector('[data-qh="off"]').checked;
+      const payload = {
+        drink_interval_min: num('[data-set="drink_interval_min"]', 60),
+        standup_interval_min: num('[data-set="standup_interval_min"]', 45),
+        posture_debounce_sec: num('[data-set="posture_debounce_sec"]', 3),
+        standup_reset_sec: num('[data-set="standup_reset_sec"]', 60),
+        camera_enabled: bodyEl.querySelector('[data-set="camera_enabled"]').checked,
+      };
+      if (!qhOff) {
+        payload.quiet_hours = {
+          from: bodyEl.querySelector('[data-qh="from"]').value || '22:00',
+          to: bodyEl.querySelector('[data-qh="to"]').value || '07:00',
+        };
+      } else {
+        payload.quiet_hours = null;
+      }
+      try {
+        const r = await fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        }).then((x) => x.json());
+        if (!r.ok) {
+          note.textContent = `保存失败：${r.error}${r.field ? `（字段 ${r.field}）` : ''}`;
+          return;
+        }
+        note.textContent = `已保存：${r.applied.join('、')} 生效`
+          + (r.pending_restart ? '；摄像头项需重启后端' : '');
+      } catch (err) {
+        note.textContent = `保存失败：${err.message}`;
+      }
+    });
+  }
+
   function renderTab(tab) {
     currentTab = tab;
     tabEls.forEach((el) => el.classList.toggle('is-active', el.dataset.tab === tab));
     if (tab === 'overview') renderOverview();
+    else if (tab === 'settings') renderSettings();
     else if (tab === 'pairing') renderPairing();
     else if (tab === 'import') renderImport();
     else renderPrivacy();

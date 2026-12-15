@@ -21,11 +21,17 @@ def _today() -> str:
 
 
 class DrinkIngest:
-    """当日喝水次数计数器。线程安全（HTTP handler 与抽检线程都可能碰）。"""
+    """当日喝水次数计数器。线程安全（HTTP handler 与抽检线程都可能碰）。
 
-    def __init__(self, hub: Hub, dedup_window_sec: int = 60) -> None:
+    on_accepted 回调：POST 成功（含 deduped）后调用——ReminderEngine 用它
+    解除喝水提醒的已提醒态，下一次到阈值才会再触发（UC-05 闭环）。
+    """
+
+    def __init__(self, hub: Hub, dedup_window_sec: int = 60,
+                 on_accepted=None) -> None:
         self.hub = hub
         self.dedup_window_sec = dedup_window_sec
+        self.on_accepted = on_accepted
         self._lock = threading.Lock()
         self._day: str = _today()
         self.count_today: int = 0
@@ -52,6 +58,11 @@ class DrinkIngest:
             key = (self._day, dev)
             last = self._last_by_device.get(key)
             if last is not None and (now_mono - last) < self.dedup_window_sec:
+                if self.on_accepted is not None:
+                    try:
+                        self.on_accepted()
+                    except Exception:
+                        pass
                 return {"ok": True, "deduped": True,
                         "count_today": self.count_today}
             self._last_by_device[key] = now_mono
@@ -61,6 +72,11 @@ class DrinkIngest:
             snap = dict(count_today=self.count_today, last_ts=self.last_ts)
 
         self.hub.publish_threadsafe({"type": "state", "drink": snap})
+        if self.on_accepted is not None:
+            try:
+                self.on_accepted()
+            except Exception:
+                pass
         return {"ok": True, "deduped": False, "count_today": snap["count_today"],
                 "reset_reminder": True}
 

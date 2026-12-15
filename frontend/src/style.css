@@ -593,6 +593,28 @@ body {
   background: rgba(111, 168, 220, 0.26);
 }
 
+/* 设置标签（增 4）：窄屏内数字/时间输入 */
+.sp-settings td {
+  padding: 3px 8px;
+}
+
+.sp-input {
+  width: 5.5em;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--hud-border);
+  border-radius: 5px;
+  color: var(--hud-fg);
+  font-family: inherit;
+  font-size: 0.95em;
+  padding: 2px 6px;
+}
+
+.sp-quiet-off {
+  margin-left: 8px;
+  color: var(--hud-dim);
+  font-size: 0.9em;
+}
+
 .sp-file {
   margin: 6px 0;
   color: var(--hud-dim);
