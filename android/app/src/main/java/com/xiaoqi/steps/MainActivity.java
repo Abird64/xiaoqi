@@ -1,6 +1,7 @@
 package com.xiaoqi.steps;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -30,6 +31,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.xiaoqi.steps.core.PairPayload;
 import com.xiaoqi.steps.core.SyncResult;
 
 import java.util.Locale;
@@ -62,6 +64,9 @@ public final class MainActivity extends Activity {
     private boolean receiverRegistered;
     private boolean firstRefresh = true;
     private int bannerType = BANNER_NONE;
+    /** 深链里的配对信息：先暂存，等用户确认后才落盘。 */
+    private PairPayload pendingPair;
+    private boolean pairDialogShowing;
 
     private RingView ring;
     private TextView stepNumber;
@@ -906,27 +911,78 @@ public final class MainActivity extends Activity {
         receiver = null;
     }
 
+    /**
+     * 处理 {@code xiaoqi://pair?base=...&token=...} 深链。
+     *
+     * <p>深链是「任何应用都能发」的外部入口（MainActivity 必须 exported），所以不能像
+     * 普通启动参数那样信任它：这里和扫码路径共用 {@link PairPayload} 的校验（localhost、
+     * 地址长度、令牌字符与长度），校验不过直接拒绝；校验通过也不立刻落盘，先在确认框里
+     * 把「要连到哪台电脑」摆给用户看，点「导入」才写配置。写入后不自动打开后台计步
+     * ——同步由首页横幅「启动计步」再显式确认一次，避免被别的应用塞一个地址就出网。</p>
+     */
     private void handleDeepLink(Intent intent) {
-        if (intent == null) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) {
             return;
         }
         Uri data = intent.getData();
-        if (data == null || !"xiaoqi".equals(data.getScheme())
-                || !"pair".equals(data.getHost())) {
+        if (data == null) {
             return;
         }
-        String base = data.getQueryParameter("base");
-        String token = data.getQueryParameter("token");
-        if (base == null && token == null) {
+        if (!PairPayload.SCHEME.equalsIgnoreCase(data.getScheme())
+                || !PairPayload.HOST.equalsIgnoreCase(data.getHost())) {
             return;
         }
-        AppConfig fresh = new AppConfig(this);
-        fresh.saveConnection(base != null ? base : fresh.baseUrl(),
-                token != null ? token : fresh.token());
-        if (fresh.isConfigured()) {
-            fresh.setServiceRequested(true);
+        // 用原始 URI 整串走解析：与扫码共用同一套校验，不再自己 getQueryParameter 裸取
+        PairPayload payload = PairPayload.parse(data.toString());
+        if (!payload.ok) {
+            Toast.makeText(this, "配对链接无效：" + payload.error, Toast.LENGTH_LONG).show();
+            return;
         }
-        Toast.makeText(this, "已导入小栖配对信息", Toast.LENGTH_SHORT).show();
+        pendingPair = payload;
+        // onCreate 阶段还没 setContentView，等界面挂起来再弹确认框
+        handler.post(this::confirmPairImport);
+    }
+
+    /** 深链导入前的人工确认：一要让用户看清目标地址，二是覆盖已有配对时二次确认。 */
+    private void confirmPairImport() {
+        final PairPayload payload = pendingPair;
+        if (payload == null || pairDialogShowing || isFinishing() || isDestroyed()) {
+            return;
+        }
+        if (payload.base.equals(cfg.normalizedBaseUrl())
+                && payload.token.equals(cfg.token())) {
+            pendingPair = null;
+            Toast.makeText(this, "已是当前配对信息", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        pairDialogShowing = true;
+        boolean replace = !cfg.normalizedBaseUrl().isEmpty();
+        String message = (replace
+                ? "当前连接：" + cfg.normalizedBaseUrl() + "\n将改为："
+                : "将连接到：") + payload.base
+                + "\n\n链接可能来自其他应用。确认后才会保存；导入后还需在首页点「启动计步」。";
+        new AlertDialog.Builder(this)
+                .setTitle(replace ? "替换配对信息？" : "导入配对信息？")
+                .setMessage(message)
+                .setNegativeButton("取消", (dialog, which) -> {
+                    pendingPair = null;
+                    pairDialogShowing = false;
+                })
+                .setPositiveButton("导入", (dialog, which) -> {
+                    cfg.saveConnection(payload.base, payload.token);
+                    pendingPair = null;
+                    pairDialogShowing = false;
+                    Toast.makeText(this, "已导入：" + payload.base, Toast.LENGTH_SHORT).show();
+                    refresh(true);
+                    // 不自动 setServiceRequested(true)：服务若本来就在跑，
+                    // startIfNeeded 会让它换用新配置；否则等用户点首页横幅。
+                    startIfNeeded();
+                })
+                .setOnCancelListener(dialog -> {
+                    pendingPair = null;
+                    pairDialogShowing = false;
+                })
+                .show();
     }
 
     private String versionName() {

@@ -46,6 +46,9 @@
         android:theme="@style/AppTheme"
         android:usesCleartextTraffic="true">
 
+        <!-- exported=true 是 xiaoqi://pair 深链能被浏览器/微信等外部应用打开的前提，
+             所以入口处不能信任参数：MainActivity.handleDeepLink 会先跑与扫码同一套
+             PairPayload 校验，再弹确认框，用户点「导入」才落盘，且不自动开同步。 -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -95,7 +98,7 @@
         <receiver
             android:name=".BootReceiver"
             android:enabled="true"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />

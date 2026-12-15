@@ -163,8 +163,14 @@ def compile_harness() -> None:
     CLASSES.mkdir(parents=True, exist_ok=True)
     sources = sorted((ROOT / "app/src/main/java/com/xiaoqi/steps/core").glob("*.java"))
     sources.append(ROOT / "app/src/test/java/com/xiaoqi/steps/core/SyncHarness.java")
+    # core 里 QrDecoder 依赖 ZXing：第三方 jar 必须进 classpath，否则整包编不过
+    libs = sorted((ROOT / "app/libs").glob("*.jar"))
+    classpath = os.pathsep.join(str(lib) for lib in libs)
     command = [str(JAVAC), "--release", "11", "-encoding", "UTF-8",
-               "-d", str(CLASSES)] + [str(source) for source in sources]
+               "-d", str(CLASSES)]
+    if classpath:
+        command += ["-cp", classpath]
+    command += [str(source) for source in sources]
     result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode != 0:
         print(result.stdout)
@@ -173,7 +179,9 @@ def compile_harness() -> None:
 
 
 def java_harness(*args: str, timeout: float = 20.0) -> tuple[int, str]:
-    command = [str(JAVA), "-cp", str(CLASSES),
+    libs = sorted((ROOT / "app/libs").glob("*.jar"))
+    classpath = os.pathsep.join([str(CLASSES)] + [str(lib) for lib in libs])
+    command = [str(JAVA), "-cp", classpath,
                "com.xiaoqi.steps.core.SyncHarness", *args]
     result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
     output = (result.stdout + result.stderr).strip()
