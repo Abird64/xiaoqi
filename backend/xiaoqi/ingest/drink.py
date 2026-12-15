@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import OrderedDict
 from typing import Any
 
 from ..hub import Hub, now_ms
@@ -33,10 +34,15 @@ class DrinkIngest:
         self.dedup_window_sec = dedup_window_sec
         self.on_accepted = on_accepted
         self._lock = threading.Lock()
+        # 幂等表按 (账本日, 设备) 增长且永不清理——12-15 pi 审核第 12 条：
+        # 天级 key 无上限。LRU 保底：只保留最近 MAX_DEVICES 台设备（课程演示
+        # 口径几台手机 + 一个前端，64 远超需要；真溢出也只是最旧设备重新
+        # 拿到一次幂等豁免，无统计危害）。
+        self._last_by_device: OrderedDict[tuple[str, str], float] = OrderedDict()
+        self.MAX_DEVICES = 64
         self._day: str = _today()
         self.count_today: int = 0
         self.last_ts: int | None = None
-        self._last_by_device: dict[str, float] = {}   # device_id → 上次接收时刻
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
@@ -57,6 +63,8 @@ class DrinkIngest:
             #    必须算今天第 1 杯，不能被跨零点幂等吞掉）。
             key = (self._day, dev)
             last = self._last_by_device.get(key)
+            if last is not None:
+                self._last_by_device.move_to_end(key)   # LRU：刚碰过的挪到队尾
             if last is not None and (now_mono - last) < self.dedup_window_sec:
                 if self.on_accepted is not None:
                     try:
@@ -66,6 +74,8 @@ class DrinkIngest:
                 return {"ok": True, "deduped": True,
                         "count_today": self.count_today}
             self._last_by_device[key] = now_mono
+            if len(self._last_by_device) > self.MAX_DEVICES:
+                self._last_by_device.popitem(last=False)   # 淘汰最久未用
 
             self.count_today += 1
             self.last_ts = ts or now_ms()

@@ -81,6 +81,26 @@ def test_day_roll_counts_standup_on_new_day(monkeypatch):
     assert snap["since_ts"] == 90_000_000
 
 
+def test_day_roll_drops_cross_day_gap(monkeypatch):
+    """12-15 pi 审核第 5 条：23:59 upright → 次日 01:59 upright（中间事件流
+    停了 2h），跨零点那段 delta 必须丢弃。
+
+    剧本：昨天累计 30s（昨日账，与新账无关）→ 跨零点 + 2h 空档后同态。
+    断言新一天 upright_sec == 0：昨天 30s 归昨天账本；7200s 空档 delta
+    被丢弃（旧实现会把这段记到新一天，实测背出 7200）。
+    """
+    s = SittingToday()
+    s.feed(_ev("upright", 0))
+    s.feed(_ev("upright", 30_000))            # 昨天 30s 正常累计
+    assert s.snapshot()["upright_sec"] == 30
+    monkeypatch.setattr("xiaoqi.store.sitting_today._today", lambda: "2000-01-02")
+    s.feed(_ev("upright", 30_000 + 7_200_000))  # 跨零点 + 2h 空档后同态
+    snap = s.snapshot()
+    assert snap["upright_sec"] == 0           # 新账本从零开始，不背昨天也不背空档
+    assert snap["total_sitting_sec"] == 0
+    assert snap["standup_count"] == 0
+
+
 def test_sitting_channel_not_consumed():
     """D-016：type=sitting 的抽检结果绝不能混进状态机口径统计。"""
     s = SittingToday()
@@ -112,6 +132,7 @@ def _loopback_client(app):
 
 
 def test_token_reset_from_loopback(tmp_path):
+    """回环 + JSON Content-Type（CSRF 防护要求）→ 200。"""
     app, cfg = _app(tmp_path / "t.db")
     old = cfg.token
 
@@ -119,7 +140,9 @@ def test_token_reset_from_loopback(tmp_path):
         async with _loopback_client(app) as ac:
             with TestClient(app) as _:   # lifespan：事件流/统计挂载
                 pass
-            r = await ac.post("/api/token/reset")
+            r = await ac.post("/api/token/reset",
+                              headers={"Content-Type": "application/json"},
+                              content="{}")
         return r
 
     r = asyncio.run(run())
@@ -145,10 +168,48 @@ def test_token_reset_denied_from_lan(tmp_path):
     assert cfg.token == old                 # 非本机调不动
 
 
+def test_token_reset_csrf_no_json(tmp_path):
+    """回环但 Content-Type 不是 JSON（no-cors 简单请求形状）→ 403。"""
+    app, cfg = _app(tmp_path / "t.db")
+    old = cfg.token
+
+    async def run():
+        async with _loopback_client(app) as ac:
+            with TestClient(app):
+                pass
+            return await ac.post("/api/token/reset")   # 无 Content-Type 头
+
+    r = asyncio.run(run())
+    assert r.status_code == 403
+    assert r.json()["error"] == "CSRF_CHECK"
+    assert cfg.token == old
+
+
+def test_token_reset_csrf_cross_site(tmp_path):
+    """回环 + JSON 但 Sec-Fetch-Site: cross-site → 403。"""
+    app, cfg = _app(tmp_path / "t.db")
+
+    async def run():
+        async with _loopback_client(app) as ac:
+            with TestClient(app):
+                pass
+            return await ac.post("/api/token/reset",
+                                 headers={"Content-Type": "application/json",
+                                          "Sec-Fetch-Site": "cross-site"},
+                                 content="{}")
+
+    r = asyncio.run(run())
+    assert r.status_code == 403 and r.json()["error"] == "CSRF_CHECK"
+
+
 def test_state_includes_sitting_today(tmp_path):
     app, cfg = _app(tmp_path / "t.db")
     with TestClient(app) as c:
         st = c.get("/api/state").json()
         assert set(st["sitting_today"].keys()) == {
-            "upright_sec", "slouch_sec", "desk_hunch_sec",
+            "upright_sec", "slouch_sec", "desk_hunch_sec", "total_sitting_sec",
             "standup_count", "since_ts"}
+        # 前端只读 total_sitting_sec：后端直出必须等于三桶之和（口径一致性）
+        assert st["sitting_today"]["total_sitting_sec"] == (
+            st["sitting_today"]["upright_sec"] + st["sitting_today"]["slouch_sec"]
+            + st["sitting_today"]["desk_hunch_sec"])

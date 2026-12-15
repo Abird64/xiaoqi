@@ -97,11 +97,11 @@ export function createScreenPanel({ camera, renderer, onChanged } = {}) {
     const cups = state?.drink && Number.isFinite(Number(state.drink.count_today))
       ? Number(state.drink.count_today) : null;
     // 坐姿当日统计（协议 v0.2 增 3）：sitting_today 缺失 = 后端未实现 → 显「—」不补 0。
-    // 前端只做展示格式化（秒→时分），不二次换算口径；久坐时长 = 三种坐姿态之和（away 不算）
+    // 前端只做格式化，不做口径换算——久坐时长由后端直出 total_sitting_sec
+    // （12-15 pi 审核第 15 条：review.md 展示层二次加工红线）
     const st = state?.sitting_today;
-    const sittingTotal = st
-      ? (Number(st.upright_sec) || 0) + (Number(st.slouch_sec) || 0) + (Number(st.desk_hunch_sec) || 0)
-      : null;
+    const sittingTotal = st && Number.isFinite(Number(st.total_sitting_sec))
+      ? Number(st.total_sitting_sec) : null;
     const sittingText = sittingTotal === null ? null
       : sittingTotal >= 3600 ? `${Math.floor(sittingTotal / 3600)}小时${Math.round((sittingTotal % 3600) / 60)}分`
       : `${Math.round(sittingTotal / 60)}分钟`;
@@ -154,7 +154,13 @@ export function createScreenPanel({ camera, renderer, onChanged } = {}) {
       if (!window.confirm('重置后旧令牌立即失效，手机端需要重新扫码/手填配对。确定重置？')) return;
       noteEl.textContent = '重置中…';
       try {
-        const r = await fetch('/api/token/reset', { method: 'POST' }).then((x) => x.json());
+        // Content-Type: application/json 必须带——token/reset 有 CSRF 防护
+        // （非 JSON 直接 403），不带它自己面板的按钮就会被自己拦下
+        const r = await fetch('/api/token/reset', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        }).then((x) => x.json());
         if (r.ok) {
           tokenCache = { token: r.token };      // 就地换缓存，重渲染出新令牌
           renderPairing();
@@ -271,7 +277,7 @@ export function createScreenPanel({ camera, renderer, onChanged } = {}) {
         <tr><td>喝水提醒间隔</td><td><input class="sp-input" data-set="drink_interval_min" type="number" min="1" max="720" value="${esc(String(s.drink_interval_min ?? 60))}"> 分钟</td></tr>
         <tr><td>起身提醒间隔</td><td><input class="sp-input" data-set="standup_interval_min" type="number" min="1" max="720" value="${esc(String(s.standup_interval_min ?? 45))}"> 分钟</td></tr>
         <tr><td>姿态防抖</td><td><input class="sp-input" data-set="posture_debounce_sec" type="number" min="0" max="60" step="0.5" value="${esc(String(s.posture_debounce_sec ?? 3))}"> 秒</td></tr>
-        <tr><td>起身计时重置</td><td><input class="sp-input" data-set="standup_reset_sec" type="number" min="5" max="3600" value="${esc(String(s.standup_reset_sec ?? 60))}"> 秒</td></tr>
+        <tr><td>起身计时重置</td><td><input class="sp-input" data-set="standup_reset_sec" type="number" min="5" max="3600" value="${esc(String(s.standup_reset_sec ?? 60))}"> 秒<span class="sp-note">（= 状态机 away 判定防抖，影响离开判定与起身计数）</span></td></tr>
         <tr><td>静默时段</td><td>
           <input class="sp-input" data-qh="from" type="time" value="${esc(qh.from || '22:00')}"> 至
           <input class="sp-input" data-qh="to" type="time" value="${esc(qh.to || '07:00')}">
@@ -280,7 +286,7 @@ export function createScreenPanel({ camera, renderer, onChanged } = {}) {
         <tr><td>摄像头</td><td><label><input type="checkbox" data-set="camera_enabled" ${s.camera_enabled ? 'checked' : ''}> 启用（改动需重启后端生效）</label></td></tr>
       </table>
       <button type="button" class="sp-btn" data-save-settings>保存设置</button>
-      <p class="sp-note" data-settings-note>保存即生效（BR-13）；静默时段内只压声音，视觉照常（BR-06）</p>
+      <p class="sp-note" data-settings-note>保存即生效（BR-13）· 本次运行有效，重启恢复 config.yaml；静默时段内只压声音，视觉照常（BR-06）</p>
     `;
     bodyEl.querySelector('[data-save-settings]').addEventListener('click', async (e) => {
       const note = bodyEl.querySelector('[data-settings-note]');

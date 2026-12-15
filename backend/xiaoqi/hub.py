@@ -15,7 +15,8 @@ from . import __version__
 log = logging.getLogger("xiaoqi.hub")
 
 PROTOCOL_VERSION = 1
-CAPABILITIES = ["pose", "phone"]  # behavior 上线后加入
+# 协议 §3.2 能力清单（12-15 pi 审核：v0.2 新增能力要声明，文档代码别各说各话）
+CAPABILITIES = ["pose", "phone", "drink", "sitting_today", "settings"]  # behavior 上线后加入
 
 
 def now_ms() -> int:

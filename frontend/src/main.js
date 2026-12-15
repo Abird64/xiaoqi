@@ -331,7 +331,9 @@ function pulse(name, ms = 1100) {
 function calendarToast() {
   const v = renderPhone();
   const head = v.state === 'none' ? '今日步数：无数据' : `今日 ${v.value} 步`;
-  const cups = drink.count_today > 0 ? ` · 喝水 ${drink.count_today} 杯` : '';
+  // drink 初值 null（hello 不带 drink，只有 POST/WS state 帧后才赋值）——
+  // 12-15 pi 审核抓的冷启动 TypeError：可选链
+  const cups = drink?.count_today > 0 ? ` · 喝水 ${drink.count_today} 杯` : '';
   return `日历本 · ${head}${cups} · ${v.note}`;
 }
 
@@ -428,19 +430,22 @@ const clockGroup = room.getObjectByName(NAME.clock);
 // 渲染（「穿出去一半」的穿帮来源）。按相机位置整组切换 visible：相机在
 // 哪面墙的外侧就藏哪组——永远看进房间，无穿帮面、无虚空背景。
 // 用 key 去重：状态不变不碰 visible（每帧写 visible 会打断 three 的合批）。
+// 墙壳隐藏阈值 = 箱钳内壁（viewer.js 的 BOX 3.05 / CEIL_Y 2.75）——
+// 12-15 pi 审核：旧阈值 3.15/2.85 在箱钳（3.05/2.75）之外，相机永远到不了，
+// 整个函数成死代码。对齐后「贴墙」机位（x=3.05）仍能触发对应墙隐藏。
 const WALL_SHELLS = [
-  { obj: scene.getObjectByName(NAME.wallRight), outside: (p) => p.x > 3.15 },
-  { obj: scene.getObjectByName(NAME.wallFront), outside: (p) => p.z > 3.15 },
-  { obj: scene.getObjectByName(NAME.window), outside: (p) => p.z < -3.15 }, // 整组：窗框+玻璃+城市
-  { obj: scene.getObjectByName(NAME.wallLeft), outside: (p) => p.x < -3.15 },
-  { obj: scene.getObjectByName(NAME.ceiling), outside: (p) => p.y > 2.85 },
-  { obj: scene.getObjectByName('skirting-wall-right'), outside: (p) => p.x > 3.15 },
-  { obj: scene.getObjectByName('skirting-wall-front'), outside: (p) => p.z > 3.15 },
+  { obj: scene.getObjectByName(NAME.wallRight), outside: (p) => p.x > 2.95 },
+  { obj: scene.getObjectByName(NAME.wallFront), outside: (p) => p.z > 2.95 },
+  { obj: scene.getObjectByName(NAME.window), outside: (p) => p.z < -2.95 }, // 整组：窗框+玻璃+城市
+  { obj: scene.getObjectByName(NAME.wallLeft), outside: (p) => p.x < -2.95 },
+  { obj: scene.getObjectByName(NAME.ceiling), outside: (p) => p.y > 2.75 },
+  { obj: scene.getObjectByName('skirting-wall-right'), outside: (p) => p.x > 2.95 },
+  { obj: scene.getObjectByName('skirting-wall-front'), outside: (p) => p.z > 2.95 },
 ].filter((s) => s.obj);
 let wallShellKey = '';
 function hideFacingWalls() {
   const p = viewer.camera.position;
-  const key = `${p.x > 3.15}|${p.z > 3.15}|${p.z < -3.15}|${p.x < -3.15}|${p.y > 2.85}`;
+  const key = `${p.x > 2.95}|${p.z > 2.95}|${p.z < -2.95}|${p.x < -2.95}|${p.y > 2.75}`;
   if (key === wallShellKey) return;
   wallShellKey = key;
   for (const s of WALL_SHELLS) s.obj.visible = !s.outside(p);
@@ -560,7 +565,9 @@ createInteract(canvas, {
       hud.showCard(action.card);
       if (action.card === 'calibrate') refreshCalibrateState();
     }
-    if (action.toast === 'calendar') hud.showToast(calendarToast());
+    // 日历 toast 不走 action.toast（那里是 null 占位）：按物件名直接念快照——
+    // 12-15 pi 审核：判 action.toast==='calendar' 恒 false，点日历不出 toast
+    if (name === 'calendar') hud.showToast(calendarToast());
     else if (action.toast) hud.showToast(action.toast);
     // 物件高亮脉冲在镜头到位后点亮（与工具条 handleTool 同款节奏）
     if (action.target) {

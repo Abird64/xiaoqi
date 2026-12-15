@@ -176,23 +176,25 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
                                 content={"ok": False, "error": "INVALID_JSON"})
         applied, pending_restart = [], False
 
+        # 先全量校验、再统一写入（12-15 pi 审核第 4 条：边遍历边写会让 400 时
+        # 前面字段已生效——非原子，前端整表单提交下用户看到失败但配置改了一半）。
+        plan: list[tuple[str, Any]] = []   # (attr/动作, 已换算的值)
+
+        # 第一阶段：全量校验，只攒 plan 不碰 cfg（12-15 pi 审核第 4 条：
+        # 边遍历边写会让 400 时前面字段已生效——非原子，前端整表单提交下
+        # 用户看到失败但配置改了一半）。
         for field, value in body.items():
             if field == "quiet_hours":
                 if value is None or (isinstance(value, dict)
                                      and _valid_hhmm(value.get("from"))
                                      and _valid_hhmm(value.get("to"))):
-                    cfg.quiet_hours = ({"from": value["from"], "to": value["to"]}
-                                       if value else None)
-                    applied.append(field)
+                    plan.append(("quiet_hours", value))
                 else:
                     return JSONResponse(status_code=400, content={
                         "ok": False, "error": "INVALID_FIELD", "field": field})
             elif field == "camera_enabled":
                 if isinstance(value, bool):
-                    if value != cfg.camera_enabled:
-                        cfg.camera_enabled = value
-                        pending_restart = True
-                    applied.append(field)
+                    plan.append(("camera_enabled", value))
                 else:
                     return JSONResponse(status_code=400, content={
                         "ok": False, "error": "INVALID_FIELD", "field": field})
@@ -202,15 +204,25 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
                         or not (lo <= value <= hi):
                     return JSONResponse(status_code=400, content={
                         "ok": False, "error": "INVALID_FIELD", "field": field})
-                seconds = int(round(value * mul))
-                if attr == "__debounce_away":
-                    cfg.debounce["away"] = float(seconds)
-                else:
-                    setattr(cfg, attr, seconds)
-                applied.append(field)
+                plan.append((attr, int(round(value * mul))))
             else:
                 return JSONResponse(status_code=400, content={
                     "ok": False, "error": "UNKNOWN_FIELD", "field": field})
+
+        # 第二阶段：统一写入
+        for attr, value in plan:
+            if attr == "quiet_hours":
+                cfg.quiet_hours = ({"from": value["from"], "to": value["to"]}
+                                   if value else None)
+            elif attr == "camera_enabled":
+                if value != cfg.camera_enabled:
+                    pending_restart = True
+                cfg.camera_enabled = value
+            elif attr == "__debounce_away":
+                cfg.debounce["away"] = float(value)
+            else:
+                setattr(cfg, attr, value)
+            applied.append(attr)
 
         return {"ok": True, "applied": applied,
                 "pending_restart": pending_restart}
@@ -355,14 +367,27 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
     async def token_reset(request: Request):
         """重置配对令牌（UC-08，协议 v0.2 增 5）。
 
-        仅本机回环可调——重置属高敏操作，局域网内任意设备不应能重置
-        （电脑屏「配对」标签的重置按钮在浏览器里走 127.0.0.1，天然满足）。
+        仅本机回环可调——重置属高敏操作，局域网内任意设备不应能重置。
+        另加 CSRF 双防护（12-15 pi 审核第 7 条：回环判定只看 TCP 对端，
+        浏览器里任意网页可发 no-cors 简单请求把对端变成受害者本机）：
+        - Content-Type 必须 application/json → 触发 CORS 预检，no-cors 简单
+          请求发不出来；
+        - Sec-Fetch-Site 必须是 same-origin/none（Chrome/Edge/Firefox 均带，
+          老浏览器缺失时放行——那一代也没有 PNA，攻击面收敛到极旧浏览器）。
         旧令牌立即失效：手机端再上报会 401 BAD_TOKEN，需重新扫码/手填。
         """
         host = request.client.host if request.client else ""
         if host not in LOOPBACK_HOSTS:
             return JSONResponse(status_code=403,
                                 content={"ok": False, "error": "LOOPBACK_ONLY"})
+        if (request.headers.get("content-type") or "").split(";")[0].strip() \
+                != "application/json":
+            return JSONResponse(status_code=403,
+                                content={"ok": False, "error": "CSRF_CHECK"})
+        site = request.headers.get("sec-fetch-site")
+        if site is not None and site not in ("same-origin", "none"):
+            return JSONResponse(status_code=403,
+                                content={"ok": False, "error": "CSRF_CHECK"})
         cfg.token = secrets.token_urlsafe(16)   # 与 load_config 同一生成器
         return {"ok": True, "token": cfg.token}
 

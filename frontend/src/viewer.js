@@ -130,9 +130,12 @@ export function createViewer(canvas, { azimuth, elevation, distance, free } = {}
     // 沿 target→相机方向收回越界量：距离变短、角度不变 → 不与 damping 拉锯。
     // 竖墙越界收水平分量对应的径向量；地板/顶越界同理沿径向收（球坐标下
     // 等效于把俯仰往回推一点），一步到位，damping 残留单调衰减。
+    // 位置钳完用 saveState 把 controls 的内部球坐标同步过来——不碰私有
+    // _sphericalDelta（12-15 pi 审核：three 升级随时改名），update() 下帧
+    // 会按 saveState 后的 target/position 重算 spherical，残留动量自然衰减。
     const dir = p.clone().sub(controls.target).normalize();
     p.addScaledVector(dir, -excess);
-    controls._sphericalDelta?.set(0, 0, 0);
+    controls.saveState();
   }
 
   function update() {

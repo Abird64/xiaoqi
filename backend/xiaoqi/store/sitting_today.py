@@ -51,9 +51,13 @@ class SittingToday:
         if not isinstance(ts, int):
             return
         with self._lock:
-            self._roll_day(ts)
-            # 时长差记到「上一态」头上：本笔 ts − 上笔 ts
-            if self._last_ts is not None and self._last_state is not None:
+            day_rolled = self._roll_day(ts)
+            # 时长差记到「上一态」头上：本笔 ts − 上笔 ts。
+            # 跨零点（day_rolled）时丢弃这段 delta：事件流一停（抽检挂/机器睡眠/
+            # 前端断），23:59 的坐姿不能把整段静默记进新账本——12-15 pi 审核
+            # 实测过 7200s 空档全记到新一天。_last_state 保留（起身计数依赖它）。
+            if not day_rolled and self._last_ts is not None \
+                    and self._last_state is not None:
                 delta = max(0, (ts - self._last_ts) / 1000.0)
                 if self._last_state in SITTING_STATES:
                     self._seconds[self._last_state] += delta
@@ -68,23 +72,30 @@ class SittingToday:
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
             self._roll_day()
+            # total_sitting_sec 由后端直出（12-15 pi 审核第 15 条：review.md
+            # 对展示层二次加工有红线——前端只做格式化，不做三桶加和）。
+            # 三个既有桶保留不动（只增不改）。
+            total = sum(self._seconds[s] for s in SITTING_STATES)
             return {
                 "upright_sec": round(self._seconds["upright"]),
                 "slouch_sec": round(self._seconds["slouch"]),
                 "desk_hunch_sec": round(self._seconds["desk_hunch"]),
+                "total_sitting_sec": round(total),
                 "standup_count": self._standup_count,
                 "since_ts": self._since_ts,
             }
 
-    def _roll_day(self, ts: int | None = None) -> None:
-        """跨零点开新账本。调用方须已持锁。
+    def _roll_day(self, ts: int | None = None) -> bool:
+        """跨零点开新账本。调用方须已持锁。返回是否发生了日切。
 
         只清数字（秒数桶/起身数/since_ts），**不清** _last_state/_last_ts——
         人的物理状态不因日切失忆：23:59 离开、00:01 回来，这次「回来」
-        仍算今天第一次起身（standup +1）。
+        仍算今天第一次起身（standup +1）。跨零点那段 delta 由调用方丢弃。
         """
         if _today() != self._day:
             self._day = _today()
             self._seconds = {s: 0.0 for s in SITTING_STATES}
             self._standup_count = 0
             self._since_ts = ts
+            return True
+        return False

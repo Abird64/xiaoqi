@@ -42,6 +42,13 @@ class Store:
             self._conn.commit()
 
     def write_event(self, event: dict) -> None:
+        # reminder / drink 的 state 事件不是姿态样本（pose_state=null），落进
+        # events 会混进 GET /api/history 的 state 样本——12-15 pi 审核第 14 条：
+        # M2 报告按 state 统计要显式过滤。直接不落（payload 里没 pose 的
+        # state 帧对历史无意义）；type:"reminder" 顶层帧同样跳过。
+        if event.get("type") == "reminder" or (
+                event.get("type") == "state" and not (event.get("pose") or {})):
+            return
         pose = event.get("pose") or {}
         with self._lock:
             self._conn.execute(

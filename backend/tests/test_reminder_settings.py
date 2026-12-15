@@ -130,8 +130,8 @@ def test_settings_roundtrip(tmp_path):
 
         r1, r2, r3 = asyncio_run(run())
     assert r1.json()["settings"]["drink_interval_min"] == 30   # 默认 1800s
-    assert r2.json() == {"ok": True, "applied": ["drink_interval_min"],
-                         "pending_restart": False}
+    assert r2.json() == {"ok": True, "applied": ["water_sec"],
+                         "pending_restart": False}     # applied 现在记 cfg 属性名
     assert r3.json()["settings"]["drink_interval_min"] == 90
     assert cfg.water_sec == 90 * 60                            # 热更生效（BR-13）
 
@@ -186,9 +186,28 @@ def test_settings_get_value_postable(tmp_path):
 
         r = asyncio_run(run())
     assert r.status_code == 200, r.json()
-    assert set(r.json()["applied"]) == {"drink_interval_min", "standup_interval_min",
-                                        "posture_debounce_sec", "standup_reset_sec",
+    # applied 记 cfg 属性名（协议字段 → 属性的映射在端点内换算）
+    assert set(r.json()["applied"]) == {"water_sec", "standup_sec",
+                                        "debounce_default", "__debounce_away",
                                         "camera_enabled", "quiet_hours"}
+
+
+def test_settings_reject_is_atomic(tmp_path):
+    """合法字段 + 非法字段混合 → 400，且合法字段也不生效（12-15 pi 审核
+    第 4 条：旧实现边遍历边写，400 时 water_sec 已被改掉）。"""
+    app, cfg = _app()
+    with TestClient(app):
+        transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 55555))
+
+        async def run():
+            async with httpx.AsyncClient(transport=transport,
+                                         base_url="http://testserver") as ac:
+                return await ac.post("/api/settings", json={
+                    "drink_interval_min": 90, "bogus": 1})
+
+        r = asyncio_run(run())
+    assert r.status_code == 400
+    assert cfg.water_sec == 1800              # 合法字段没有因部分校验而漏写
 
 
 def test_settings_camera_enabled_flags_restart(tmp_path):

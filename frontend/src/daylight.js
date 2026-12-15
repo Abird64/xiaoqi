@@ -134,7 +134,12 @@ export function createDaylight(scene, renderer) {
       }
       if (r.amb) r.amb.intensity = lerp(a.amb, b.amb);
       if (r.sky) {
-        r.sky.intensity = lerp(a.sky, b.sky);
+        // 夜里强度归零：关键帧的 sky 值是环境冷光底噪，但太阳在地平线下时
+        //（sunEl<0，位置 y<0）方向光从地板下往上照——物理与视觉都不成立。
+        // 12-15 pi 审核：README「夜里强度≈0」与代码不符。按仰角衰减，地面下→0。
+        const elLerp = lerp(a.sunEl, b.sunEl);
+        const sunUp = Math.max(0, Math.min(1, Math.sin((elLerp * Math.PI) / 180) * 6));
+        r.sky.intensity = lerp(a.sky, b.sky) * sunUp;
         lerpC(a.skyC, b.skyC, r.sky.color);
         // 太阳方位（日照光斑的方向来源）：方位角 sunAz（°，0=正对窗内 -z→+z，
         // 正=偏东 +x 侧）+ 仰角 sunEl（°，地平线下为负）。方向光位置 = 球坐标

@@ -107,9 +107,12 @@ class ReminderEngine(threading.Thread):
             self._last_sitting_ts = None
             self._standup_reminded = False   # 人离开座位：起身提醒解除
 
+        # kind 枚举用冻结协议 §3.3 的 water/standup（不是内部叫法 drink）——
+        # 12-15 pi 审核抓过这条裂缝：后端 kind:"drink" 前端 REMINDER_TEXT 只有
+        # water，帧到了界面不认。quiet/interval_min 是 v0.2 新增字段（只增不改）。
         if not self._water_reminded and self._drink_due():
             self._water_reminded = True
-            out.append({"kind": "drink", "quiet": quiet,
+            out.append({"kind": "water", "quiet": quiet,
                         "interval_min": round(self.cfg.water_sec / 60)})
         if not self._standup_reminded and self._standup_due(pose_state):
             self._standup_reminded = True
@@ -120,7 +123,6 @@ class ReminderEngine(threading.Thread):
     def reset_water(self) -> None:
         """喝水后解除喝水提醒（DrinkIngest.accept 成功时调）。"""
         self._water_reminded = False
-        self._last_sitting_ts = self._last_sitting_ts   # 与起身无关
 
     # ---------- 线程主循环 ----------
 
@@ -132,8 +134,15 @@ class ReminderEngine(threading.Thread):
             try:
                 pose_state = (self.hub.snapshot() or {}).get("pose", {}).get("state")
                 for ev in self.evaluate(pose_state):
+                    # 冻结协议 §3.3：提醒是独立顶层帧 type:"reminder"（12-15 pi
+                    # 审核：此前裹进 type:"state" 前端 live.js 不分发，链路全断）。
+                    # quiet/interval_min 为 v0.2 新增字段。hub._merge_snapshot 的
+                    # "reminder" 键保留：hello 全量快照仍能带上最近一次提醒。
                     self.hub.publish_threadsafe({
-                        "type": "state",
+                        "type": "reminder",
+                        "kind": ev["kind"],
+                        "quiet": ev["quiet"],
+                        "interval_min": ev["interval_min"],
                         "reminder": ev,
                     })
                     log.info("提醒触发：%s（quiet=%s）", ev["kind"], ev["quiet"])
