@@ -237,15 +237,22 @@ export function createPartner({ height = 1.0, modelUrl = './assets/monster.glb' 
       applyDeltaEuler('Spine', current.spinePitch + breath * 0.25, 0, 0);
       applyDeltaEuler('Chest', current.chestPitch + breath * 0.25, 0, 0);
 
-      // 3. 头部
-      applyDeltaEuler('Head', current.headPitch, current.headYaw, current.headRoll);
+      // 3. 头部：姿态目标 + 待机小动作（两个慢波叠加出「偶尔歪头打量」的
+      //    节律，周期错开避免机械感；幅度 3–5°，不抢状态本身的戏）
+      const idleHeadYaw = Math.sin(elapsed * 0.45) * 0.05 + Math.sin(elapsed * 0.17) * 0.03;
+      const idleHeadRoll = Math.sin(elapsed * 0.3 + 1.2) * 0.025;
+      applyDeltaEuler('Head', current.headPitch, current.headYaw + idleHeadYaw, current.headRoll + idleHeadRoll);
 
-      // 4. 手臂：向前平伸搭在桌面上
+      // 4. 手臂：向前平伸搭在桌面上；端坐/伏案时小手在键盘上高频轻敲
+      //    （幅度 ±2° 级别，肉眼是「在忙」而不是「抽搐」；左右手相位错开）
+      const typingL = Math.sin(elapsed * 13) * 0.035 * (0.6 + 0.4 * Math.sin(elapsed * 3.1));
+      const typingR = Math.sin(elapsed * 13 + 2.1) * 0.035 * (0.6 + 0.4 * Math.sin(elapsed * 3.1 + 1.3));
+      const busy = stateName === 'upright' || stateName === 'desk_hunch' ? 1 : 0;
       rotateBoneAxis('UpperArm.L', -1, 0, -0.6, current.armReachL);
-      rotateBoneAxis('LowerArm.L', -1, 0, 0, current.forearmBendL);
+      rotateBoneAxis('LowerArm.L', -1, 0, 0, current.forearmBendL + typingL * busy);
 
       rotateBoneAxis('UpperArm.R', -1, 0, 0.6, current.armReachR);
-      rotateBoneAxis('LowerArm.R', -1, 0, 0, current.forearmBendR);
+      rotateBoneAxis('LowerArm.R', -1, 0, 0, current.forearmBendR + typingR * busy);
 
       // 5. 腿部坐姿（大腿前抬 -78°，小腿下折 +85°，脚掌平踩 -14°）
       rotateBoneAxis('Thigh.L', 1, 0, 0, current.thighAngle);

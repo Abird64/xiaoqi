@@ -1,0 +1,5 @@
+[tool.pytest.ini_options]
+# 干净 checkout 直接 pytest tests/ 就能 import xiaoqi（12-15 pi 审核第 8 条：
+# 之前靠未入库的 tests/__init__.py 才成立，「76 passed」在新 clone 不可复现）
+pythonpath = ["."]
+testpaths = ["tests"]

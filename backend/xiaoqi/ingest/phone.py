@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 
 from ..config import Config
 from ..hub import Hub, now_ms
+from .drink import DrinkIngest
 
 
 class PhoneIngest:
@@ -60,8 +61,31 @@ class PhoneIngest:
         return {"ok": True, "deduped": False}
 
 
-def build_router(cfg: Config, hub: Hub, ingest: PhoneIngest) -> APIRouter:
+def build_router(cfg: Config, hub: Hub, ingest: PhoneIngest,
+                 drinks: DrinkIngest | None = None) -> APIRouter:
     router = APIRouter()
+
+    # 喝水计数上行（协议 v0.2 增 1，UC-03）：X-Xiaoqi-Token 同 health；
+    # drinks=None 时端点不注册（老测试不传也不破）。
+    if drinks is not None:
+        @router.post("/api/ingest/drink")
+        async def ingest_drink(request: Request,
+                               x_xiaoqi_token: str | None = Header(default=None)):
+            if x_xiaoqi_token != cfg.token:
+                return JSONResponse(status_code=401,
+                                     content={"ok": False, "error": "BAD_TOKEN"})
+            try:
+                body = await request.json()
+            except Exception:
+                body = {}
+            ts = body.get("ts")
+            if ts is not None and not isinstance(ts, int):
+                return JSONResponse(status_code=400, content={
+                    "ok": False, "error": "INVALID_FIELD", "field": "ts"})
+            return drinks.accept(
+                ts=ts, device_id=body.get("device_id"),
+                client_ip=request.client.host if request.client else "",
+            )
 
     @router.post("/api/ingest/health")
     async def ingest_health(request: Request,

@@ -31,7 +31,7 @@
  */
 import * as THREE from 'three';
 import { PALETTE, clay, glow, roundedBox, NAME } from './materials.js';
-import { makeWallpaperTexture, makeFloorTexture, makeCityTexture, makeGlowTexture } from './textures.js';
+import { makeWallpaperTexture, makeFloorTexture, makeCityTexture } from './textures.js';
 
 export const ROOM = { size: 6, wallHeight: 3 };
 
@@ -63,13 +63,43 @@ function buildFloor() {
 /** x = -3 → 实体墙：镜子 + 日历本挂这面 */
 function buildSolidWall() {
   // G1：暖米白底 + 菱形网格暗纹（textures.js，repeat 3×3 → 12 纹样周期/墙）
+  // side 用默认 FrontSide（法线朝房内）：房间六面密封后，从房外拖拽视角时
+  // 靠近镜头的墙是背面 → 被 GPU 剔除 → 永远透视进房间（剖面图式）；
+  // DoubleSide 会把外墙渲染出来挡视线，所以不能开。
   const wall = new THREE.Mesh(
     new THREE.PlaneGeometry(ROOM.size, ROOM.wallHeight),
-    clay(0xffffff, { roughness: 0.9, map: makeWallpaperTexture(), side: THREE.DoubleSide })
+    clay(0xffffff, { roughness: 0.9, map: makeWallpaperTexture() })
   );
   wall.name = NAME.wallLeft;
   wall.position.set(WALL, ROOM.wallHeight / 2, 0);
   wall.rotation.y = Math.PI / 2;
+  wall.receiveShadow = true;
+  return wall;
+}
+
+// 右墙（x = +3）与前墙（z = +3）：补齐六面（2026-12-07 密封）。同壁纸、
+// 同 FrontSide 单面——默认机位（+x,+z 外侧）看它们是背面，自动剔除，
+// 画面与只建三面时完全一致；拖到对侧则看到完整内面。
+function buildWallRight() {
+  const wall = new THREE.Mesh(
+    new THREE.PlaneGeometry(ROOM.size, ROOM.wallHeight),
+    clay(0xffffff, { roughness: 0.9, map: makeWallpaperTexture() })
+  );
+  wall.name = NAME.wallRight;
+  wall.position.set(-WALL, ROOM.wallHeight / 2, 0);
+  wall.rotation.y = -Math.PI / 2; // 法线朝 -x（房内）
+  wall.receiveShadow = true;
+  return wall;
+}
+
+function buildWallFront() {
+  const wall = new THREE.Mesh(
+    new THREE.PlaneGeometry(ROOM.size, ROOM.wallHeight),
+    clay(0xffffff, { roughness: 0.9, map: makeWallpaperTexture() })
+  );
+  wall.name = NAME.wallFront;
+  wall.position.set(0, ROOM.wallHeight / 2, -WALL);
+  wall.rotation.y = Math.PI; // 法线朝 -z（房内）
   wall.receiveShadow = true;
   return wall;
 }
@@ -84,23 +114,32 @@ function buildWindow() {
   group.position.set(0, 0, WALL);
 
   const H = ROOM.wallHeight;
-  // 窗铺 x ∈ [-3, 1.8]：+x 那侧是敞口，留空当机位。
-  // 铺到 x=+3 时竖梃杵在镜头旁边，画面被黑柱穿一道（XQ-003 踩过）。
+  // 窗铺满整面墙 x ∈ [-3, +3]（2026-12-07 密封补齐：此前 +x 侧留 1.2m 敞口，
+  // 露出背景色像破洞）。XQ-003 的坑仍在：右缘**不加竖梃**（当年竖梃杵在
+  // 镜头旁把画面穿一道），只在 x=0.75 补一根匀距梃保持窗格节奏。
   const X_BACK = -ROOM.size / 2;
-  const X_FRONT = 1.8;
+  const X_FRONT = ROOM.size / 2;
   const W = X_FRONT - X_BACK;
   const X_MID = (X_FRONT + X_BACK) / 2;
 
   // G3：城市景观贴图（天空渐变 + 3 层楼群，远浅近深大气透视）。
   // 一张大 plane 取代 XQ-003 的「单色天 + 6 块纯色矩形」；
   // MeshBasicMaterial（自表现，不受房间灯光影响——窗外是另一个光源世界）。
-  // 1024×640 ≈ 窗 4.8m×3m 的 1.6 宽高比，不变形。
+  // 1280×640 = 窗 6m×3m 的 2:1 宽高比，不变形（213px/m 与旧 4.8m 版同密度）。
+  // 昼/黄昏/夜三张贴图一次生成存在 userData，daylight.js 按时段换 map。
   const city = new THREE.Mesh(
     new THREE.PlaneGeometry(W, H),
     new THREE.MeshBasicMaterial({ map: makeCityTexture() })
   );
+  // 单面即够：窗墙整组由 main.js hideFacingWalls 按相机侧动态隐藏，
+  // 从墙外侧不会看到本组（此前 DoubleSide 的镜像城市方案废弃）。
   city.name = 'window-city';
   city.position.set(X_MID, H / 2, -0.05);
+  city.userData.cityTextures = {
+    day: city.material.map,
+    dusk: makeCityTexture({ phase: 'dusk' }),
+    night: makeCityTexture({ phase: 'night' }),
+  };
   group.add(city);
 
   // 窗框：上下横梁 + 上部气窗分隔 + 两根竖梃（参考图是两扇大窗 + 气窗）
@@ -117,8 +156,10 @@ function buildWindow() {
   addFrame(`${NAME.windowFrame}-beam-bottom`, W, BAR, BAR / 2, X_MID);
   addFrame(`${NAME.windowFrame}-beam-mid`, W, BAR * 0.8, H * 0.68, X_MID);
   addFrame(`${NAME.windowFrame}-post-l`, BAR, H, H / 2, X_BACK + BAR / 2);
-  addFrame(`${NAME.windowFrame}-post-r`, BAR, H, H / 2, X_FRONT - BAR / 2);
+  // 右缘竖梃当年杵在镜头旁（XQ-003），不恢复；x=0.75 补一根匀距梃，
+  // 窗格分段 [-3,-1.5] [ -1.5,0.75 ] [0.75,+3]，节奏均匀且不穿画面。
   addFrame(`${NAME.windowFrame}-post-mid`, BAR * 0.8, H, H / 2, X_MID - 0.9);
+  addFrame(`${NAME.windowFrame}-post-mid-r`, BAR * 0.8, H, H / 2, 0.75);
 
   return group;
 }
@@ -767,6 +808,18 @@ function buildSkirting() {
   along.name = 'skirting-solid-wall';
   along.position.set(WALL + T / 2, H / 2, 0);
   group.add(along);
+
+  // 右墙与前墙的踢脚线（2026-12-07 密封补齐；窗墙是落地玻璃没有踢脚线）
+  const right = along.clone();
+  right.name = 'skirting-wall-right';
+  right.position.set(-WALL - T / 2, H / 2, 0);
+  group.add(right);
+
+  const front = along.clone();
+  front.name = 'skirting-wall-front';
+  front.rotation.y = Math.PI / 2; // 长轴转沿 x
+  front.position.set(0, H / 2, -WALL - T / 2);
+  group.add(front);
   return group;
 }
 
@@ -792,55 +845,19 @@ function buildLights() {
   ambient.name = 'light-ambient';
   group.add(ambient);
 
-  const lampPos = [-1.5, 2.053, -1.45];
-  const lampGroup = new THREE.Group();
-  lampGroup.name = NAME.lamp;
-  lampGroup.position.set(...lampPos);
-
-  const cord = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.005, 0.005, 0.68, 6),
-    clay(0x33333a)
-  );
-  cord.name = 'lamp-cord';
-  cord.position.y = 0.34;
-  lampGroup.add(cord);
-
-  const shade = new THREE.Mesh(
-    new THREE.ConeGeometry(0.24, 0.2, 24, 1, true),
-    clay(PALETTE.white, { side: THREE.DoubleSide, roughness: 0.9 })
-  );
-  shade.name = 'lamp-shade';
-  shade.castShadow = true;
-  lampGroup.add(shade);
-
-  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.05, 14, 10), glow(PALETTE.lampWarm, 2.0));
-  bulb.name = 'lamp-bulb';
-  bulb.position.y = -0.06;
-  lampGroup.add(bulb);
-
-  // G4：辉光 sprite —— 径向渐变 + 加色混合，包在灯泡外。
-  // 不动 6 光源结构（这是「看得见的暖」，不是新光源）；depthWrite 关掉避免挡家具。
-  const glowSprite = new THREE.Sprite(
-    new THREE.SpriteMaterial({
-      map: makeGlowTexture(),
-      color: PALETTE.lampWarm,
-      transparent: true,
-      opacity: 0.78,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
-  );
-  glowSprite.name = 'lamp-glow';
-  glowSprite.scale.set(0.78, 0.78, 1);
-  glowSprite.position.y = -0.06;
-  lampGroup.add(glowSprite);
-
-  group.add(lampGroup);
+  // 暖主光（无灯罩载体）：2026-12-07 张鹏定稿去掉吊灯模型（画面多余），
+  // 光保留。位置从吊灯线端的 2.05m 抬到 2.6m——房间高 3m，更接近天花板
+  // 的自然顶光；桌区照明焦点不变（桌面 y≈0.75、伙伴坐于桌前）。
+  const lampPos = [-1.5, 2.6, -1.45];
 
   const point = new THREE.PointLight(PALETTE.lampWarm, 20, 7.5, 2);
   point.name = 'light-lamp';
   point.position.set(...lampPos);
-  point.castShadow = true;
+  // 不投影：PointLight 阴影是 6 面 cubemap，每帧多 6 次场景 pass（蒙皮模型
+  // CPU 蒙皮计算 ×6）。桌区影子由下方 spot（1 面）承担，视觉几乎无差。
+  // 这是 2026-12-07 转动视角卡顿排查的主削减项：每帧 655 万 tris 中约 3/4
+  // 来自阴影 pass。
+  point.castShadow = false;
   point.shadow.mapSize.set(512, 512);
   point.shadow.bias = -0.003;
   point.shadow.normalBias = 0.02;
@@ -859,12 +876,48 @@ function buildLights() {
   group.add(spot);
   group.add(spot.target);
 
-  // 窗外冷光：从窗墙（z = -3）打进来
+  // 窗外冷光：从窗墙（z = -3）打进来。
+  // 日照光斑（2026-12-15 张鹏「窗户的日照光照变化」）：castShadow 开启后，
+  // 太阳方位由 daylight.js 随时间推移（晨东低 → 午高 → 昏西低），窗框投影
+  // 在地板上真的从东向西扫——这是「日照」的体感来源。1 个方向光阴影 pass
+  // 与现有 spot 同级（2026-12-07 卡顿排查的预算内：当时砍掉的是 6 面
+  // cubemap 的 PointLight 阴影，这里只加 1 面）。
   const sky = new THREE.DirectionalLight(PALETTE.skyCool, 1.0);
   sky.name = 'light-sky';
   sky.position.set(1.2, 3.4, -7.5);
+  sky.castShadow = true;
+  sky.shadow.mapSize.set(1024, 1024);
+  // 阴影相机罩住房间即可：6×6 地面 + 3m 高，正交半宽 4m 足够
+  sky.shadow.camera.left = -4;
+  sky.shadow.camera.right = 4;
+  sky.shadow.camera.top = 4;
+  sky.shadow.camera.bottom = -4;
+  sky.shadow.camera.near = 0.5;
+  sky.shadow.camera.far = 25;
+  sky.shadow.bias = -0.002;
+  sky.shadow.normalBias = 0.02;
+  sky.shadow.radius = 3;
   group.add(sky);
+  group.add(sky.target);            // target 默认 (0,0,0)，必须挂进场景才生效
 
+  return group;
+}
+
+// ── 天花板（2026-12-07 补）：6×6 平面 y=3、法线朝下。此前机位视锥上缘
+//    直接扫到 scene.background，房间看着像露天。墙高**不动**——6×6×3 是
+//    XQ-008 定稿的空间口径（1 单位 = 1 米）。暖白 clay：受 hemi/ambient
+//    照明，夜里随 daylight 自然压暗，白天是干净的顶面。
+function buildCeiling() {
+  const group = new THREE.Group();
+  group.name = NAME.ceiling;
+  const plane = new THREE.Mesh(
+    new THREE.PlaneGeometry(ROOM.size, ROOM.size),
+    clay(PALETTE.white, { roughness: 0.95 })
+  );
+  plane.name = 'ceiling-plane';
+  plane.rotation.x = Math.PI / 2; // PlaneGeometry 法线 +z → 转朝下，房内视角可见
+  plane.position.y = ROOM.wallHeight;
+  group.add(plane);
   return group;
 }
 
@@ -877,7 +930,10 @@ export function createRoom({ grid = true } = {}) {
   room.name = 'room';
 
   room.add(buildFloor());
+  room.add(buildCeiling());
   room.add(buildSolidWall());   // x = -3：镜子 + 日历（画面左）
+  room.add(buildWallRight());   // x = +3：密封右墙（房外视角自动剔除）
+  room.add(buildWallFront());   // z = +3：密封前墙（同上，机位侧）
   room.add(buildWindow());       // z = -3：整面落地窗（画面右）
   room.add(buildSkirting());
 
