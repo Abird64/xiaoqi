@@ -630,10 +630,14 @@ function buildMug() {
   body.castShadow = false; // pi 三验：透明壳投实影，桌面上出现一坨假杯影
   group.add(body);
 
-  const bottom = new THREE.Mesh(new THREE.CircleGeometry(0.035, 18), glassMat);
+  // pi 终验：杯底与玻璃壳共用 glassMat（transparent+DoubleSide+depthWrite:false）
+  // 时俯视出扇形伪影。杯底单独用不透明瓷白厚底（FrontSide + depthWrite:true），
+  // 玻璃杯底常有磨砂厚底，视觉也成立。
+  const bottomMat = new THREE.MeshStandardMaterial({ color: 0xf3f6f8, roughness: 0.6, metalness: 0 });
+  const bottom = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.008, 18), bottomMat);
   bottom.name = 'mug-bottom';
-  bottom.rotation.x = -Math.PI / 2;
-  bottom.renderOrder = 3;
+  bottom.position.y = 0.004;
+  bottom.castShadow = false;
   group.add(bottom);
 
   // pi 复核（PR#20）：淡蓝在白杯+暖光下读作近白。加深 + emissive——

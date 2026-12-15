@@ -337,7 +337,6 @@ if (startView && VIEWS[startView]) {
 // 无解——屏 0.66×0.43 要 ≥0.56m 距离 → x≤-1.88 正好落在伙伴头里（头前沿
 // x≈-1.75）。演示桌前视角时把伙伴整体淡到 8% 再回来，material 共享所以
 // 按材质去重（traverse 会重复碰到同一材质）。
-let partnerFadeUntil = 0;
 function setPartnerFade(target) {
   const mats = new Set();
   partner.group.traverse((o) => {
@@ -345,19 +344,25 @@ function setPartnerFade(target) {
   });
   const list = [...mats];
   if (!list.length) return;
-  list.forEach((m) => {
-    m.transparent = true;
-    m.opacity = target;
-  });
+  // pi 终验小尾巴：transparent 只该在淡出期间为 true，恢复时还原原值，
+  // 否则伙伴材质永久进透明管线（排序/渲染代价 + 潜在视觉副作用）
+  if (target >= 1) {
+    list.forEach((m) => {
+      if (m.userData._wasTransparent !== undefined) m.transparent = m.userData._wasTransparent;
+      m.opacity = 1;
+      m.needsUpdate = true;
+    });
+  } else {
+    list.forEach((m) => {
+      if (m.userData._wasTransparent === undefined) m.userData._wasTransparent = m.transparent;
+      m.transparent = true;
+      m.opacity = target;
+      m.needsUpdate = true;
+    });
+  }
 }
 function fadePartnerForMonitor(on) {
-  if (on) {
-    partnerFadeUntil = performance.now() + 300; // 淡出动画窗口，每帧向目标推进
-    setPartnerFade(0.08);
-  } else {
-    partnerFadeUntil = 0;
-    setPartnerFade(1);
-  }
+  setPartnerFade(on ? 0.08 : 1); // 瞬时切换（pi 终验：partnerFadeUntil 死赋值删掉，别留假注释）
 }
 
 /** 物件高亮脉冲：把组内所有带 emissive 的材质临时点暖，1100ms 后原样还原 */
@@ -436,13 +441,15 @@ function normalizeDrink(d) {
   const last = Number(d.last_ts);
   if (!Number.isFinite(last) || last <= 0) return d;
   // pi 三验：本地午夜在非 UTC+8 时区的浏览器会把「今天喝的」误清成 0。
-  // 后端分日口径是 UTC+8 墙钟（见 GET /api/history 注释），前端对齐：
-  // 取 UTC+8 的今天 0 点对应的真实时刻做分界。
+  // 后端分日口径是 UTC+8 墙钟（见 GET /api/history 注释），前端对齐。
+  // pi 终验补充：原先「offset+480 加减配对」的式子只在 UTC+8 本机成立
+  // （setHours 清的是宿主钟面零点）。通用式：把时刻平移 +8h 得 UTC+8
+  // 墙钟面 → setUTCHours(0) 清钟面零点 → 平移回真实时刻。
   const now = new Date();
-  const utc8Now = now.getTime() + (now.getTimezoneOffset() + 480) * 60000;
-  const utc8Midnight = new Date(utc8Now);
-  utc8Midnight.setHours(0, 0, 0, 0);
-  const boundary = utc8Midnight.getTime() - (now.getTimezoneOffset() + 480) * 60000;
+  const shifted = now.getTime() + 8 * 3600e3;
+  const shiftedMidnight = new Date(shifted);
+  shiftedMidnight.setUTCHours(0, 0, 0, 0);
+  const boundary = shiftedMidnight.getTime() - 8 * 3600e3;
   return last < boundary ? { count_today: 0, last_ts: d.last_ts } : d;
 }
 
@@ -502,9 +509,9 @@ function handleTool(tool) {
   }
   if (tool === 'view') {
     viewIdx = (viewIdx + 1) % VIEW_CYCLE.length;
-    const v = VIEWS[VIEW_CYCLE[viewIdx]];
-    viewer.flyTo(v.pos, v.tgt);
-    currentView = VIEW_CYCLE[viewIdx]; // 与点物件/拉远共用同一份机位跟踪
+    // 统一走 goView：pi 终验抓的漏网——手改 currentView 绕过淡出管理，
+    // monitor→「视角方式」回房间后残留一只 8% 半透明怪兽
+    goView(VIEW_CYCLE[viewIdx]);
     hud.showToast(`视角方式 → ${VIEW_CYCLE[viewIdx]}`);
     return;
   }
@@ -608,7 +615,7 @@ if (params.get('studio') === '1') {
 // ============================================================
 // 电脑屏浮窗（用户定稿：不再把内容投影贴到屏幕 mesh 上——点击后镜头见屏
 // 正面，内容用带电脑边框的浮窗承载；屏幕 mesh 本身只作 3D 里的「亮屏」）
-const screenPanel = createScreenPanel();
+const screenPanel = createScreenPanel({ onClose: () => fadePartnerForMonitor(false) });
 
 /** 物件 → 动作：推近机位 + 浮卡/浮窗/提示（对齐界面原型 §二 物件×功能表）。
  *  点水杯只推近 + 出数据卡，「记一杯」是卡内显式动作——点击≠记录

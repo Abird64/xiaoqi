@@ -31,7 +31,7 @@ function esc(s) {
   }[ch]));
 }
 
-export function createScreenPanel() {
+export function createScreenPanel({ onClose } = {}) {
   const root = document.createElement('div');
   root.className = 'screen-panel';
   root.hidden = true;
@@ -338,6 +338,7 @@ export function createScreenPanel() {
     if (!open_) return;
     open_ = false;
     root.hidden = true;
+    onClose?.(); // pi 终验：✕ 关浮窗后 monitor 淡出还挂着，轨道一拖见幽灵
   }
 
   return {
