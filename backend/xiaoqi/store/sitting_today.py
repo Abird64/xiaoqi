@@ -71,7 +71,12 @@ class SittingToday:
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
-            self._roll_day()
+            # snapshot 也会撞零点（GET /api/state 在开屏/校准卡时调）——
+            # 12-15 pi 二轮 M1：这里 roll 后必须清 _last_ts，否则下一帧 feed
+            # 的 day_rolled=False，仍用昨天的 _last_ts 算 delta，7200s 空档
+            # 全记进新一天。起身计数只看 _last_state，不受影响。
+            if self._roll_day():
+                self._last_ts = None
             # total_sitting_sec 由后端直出（12-15 pi 审核第 15 条：review.md
             # 对展示层二次加工有红线——前端只做格式化，不做三桶加和）。
             # 三个既有桶保留不动（只增不改）。

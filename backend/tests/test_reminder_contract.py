@@ -71,11 +71,19 @@ def test_reminder_quiet_flag_over_ws():
             assert frame is not None and frame["quiet"] is True   # BR-06 标记
 
 
-def test_hello_has_no_reminder_key():
-    """帧级字段不进 hello 全量快照（pi：这是顺带收益）。"""
-    app, _, _ = _app()
+def test_hello_has_no_reminder_key_after_trigger():
+    """12-15 pi 二轮 M2：假阳性修正——旧版在触发前连，只证明「没提醒时
+    没有」。真断言：先触发一次提醒 → 再开**新**连接，hello 里没有 reminder
+    （帧级瞬时事件不进快照，hub._merge_snapshot 键表已删 reminder）。"""
+    app, _, eng = _app()
     with TestClient(app) as client:
         with client.websocket_connect("/ws") as ws:
-            hello = ws.receive_json()
+            ws.receive_json()                # hello
+            _arm_engine(eng)
+            frame = _next_reminder(ws)
+            assert frame is not None         # 确认真的触发过
+        # 新连接（同 client，服务端快照此刻已含历史状态）
+        with client.websocket_connect("/ws") as ws2:
+            hello = ws2.receive_json()
             assert hello["type"] == "hello"
-            assert "reminder" not in hello
+            assert "reminder" not in hello, f"hello 带了 reminder: {hello.get('reminder')}"

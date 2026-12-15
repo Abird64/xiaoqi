@@ -136,14 +136,15 @@ class ReminderEngine(threading.Thread):
                 for ev in self.evaluate(pose_state):
                     # 冻结协议 §3.3：提醒是独立顶层帧 type:"reminder"（12-15 pi
                     # 审核：此前裹进 type:"state" 前端 live.js 不分发，链路全断）。
-                    # quiet/interval_min 为 v0.2 新增字段。hub._merge_snapshot 的
-                    # "reminder" 键保留：hello 全量快照仍能带上最近一次提醒。
+                    # quiet/interval_min 为 v0.2 新增字段。
+                    # 12-15 pi 二轮 M2：不再塞冗余 "reminder" 子对象——hub 快照
+                    # 会收 key，触发后新连接的 hello 带 reminder（帧级字段不该
+                    # 进快照）。顶层 kind/quiet/interval_min 已是完整信息。
                     self.hub.publish_threadsafe({
                         "type": "reminder",
                         "kind": ev["kind"],
                         "quiet": ev["quiet"],
                         "interval_min": ev["interval_min"],
-                        "reminder": ev,
                     })
                     log.info("提醒触发：%s（quiet=%s）", ev["kind"], ev["quiet"])
             except Exception:

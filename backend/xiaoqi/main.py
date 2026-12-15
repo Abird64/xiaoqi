@@ -183,18 +183,21 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
         # 第一阶段：全量校验，只攒 plan 不碰 cfg（12-15 pi 审核第 4 条：
         # 边遍历边写会让 400 时前面字段已生效——非原子，前端整表单提交下
         # 用户看到失败但配置改了一半）。
+        # plan 元素 = (协议字段名, cfg 属性名, 换算后的值)——applied 回协议
+        # 字段名（12-15 pi 二轮 B2：第一版 append 属性名，"water_sec"/
+        # "__debounce_away" 漏到 API，前端 toast 会念内部名，协议回归）。
         for field, value in body.items():
             if field == "quiet_hours":
                 if value is None or (isinstance(value, dict)
                                      and _valid_hhmm(value.get("from"))
                                      and _valid_hhmm(value.get("to"))):
-                    plan.append(("quiet_hours", value))
+                    plan.append(("quiet_hours", "quiet_hours", value))
                 else:
                     return JSONResponse(status_code=400, content={
                         "ok": False, "error": "INVALID_FIELD", "field": field})
             elif field == "camera_enabled":
                 if isinstance(value, bool):
-                    plan.append(("camera_enabled", value))
+                    plan.append(("camera_enabled", "camera_enabled", value))
                 else:
                     return JSONResponse(status_code=400, content={
                         "ok": False, "error": "INVALID_FIELD", "field": field})
@@ -204,13 +207,13 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
                         or not (lo <= value <= hi):
                     return JSONResponse(status_code=400, content={
                         "ok": False, "error": "INVALID_FIELD", "field": field})
-                plan.append((attr, int(round(value * mul))))
+                plan.append((field, attr, int(round(value * mul))))
             else:
                 return JSONResponse(status_code=400, content={
                     "ok": False, "error": "UNKNOWN_FIELD", "field": field})
 
-        # 第二阶段：统一写入
-        for attr, value in plan:
+        # 第二阶段：统一写入；applied 记协议字段名（不是 cfg 属性名）
+        for field, attr, value in plan:
             if attr == "quiet_hours":
                 cfg.quiet_hours = ({"from": value["from"], "to": value["to"]}
                                    if value else None)
@@ -222,7 +225,7 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
                 cfg.debounce["away"] = float(value)
             else:
                 setattr(cfg, attr, value)
-            applied.append(attr)
+            applied.append(field)
 
         return {"ok": True, "applied": applied,
                 "pending_restart": pending_restart}

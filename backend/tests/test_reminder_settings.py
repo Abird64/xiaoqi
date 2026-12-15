@@ -130,8 +130,8 @@ def test_settings_roundtrip(tmp_path):
 
         r1, r2, r3 = asyncio_run(run())
     assert r1.json()["settings"]["drink_interval_min"] == 30   # 默认 1800s
-    assert r2.json() == {"ok": True, "applied": ["water_sec"],
-                         "pending_restart": False}     # applied 现在记 cfg 属性名
+    assert r2.json() == {"ok": True, "applied": ["drink_interval_min"],
+                         "pending_restart": False}     # applied 记协议字段名（12-15 pi 二轮 B2）
     assert r3.json()["settings"]["drink_interval_min"] == 90
     assert cfg.water_sec == 90 * 60                            # 热更生效（BR-13）
 
@@ -186,9 +186,9 @@ def test_settings_get_value_postable(tmp_path):
 
         r = asyncio_run(run())
     assert r.status_code == 200, r.json()
-    # applied 记 cfg 属性名（协议字段 → 属性的映射在端点内换算）
-    assert set(r.json()["applied"]) == {"water_sec", "standup_sec",
-                                        "debounce_default", "__debounce_away",
+    # applied 记协议字段名（12-15 pi 二轮 B2：内部属性名不该漏到 API）
+    assert set(r.json()["applied"]) == {"drink_interval_min", "standup_interval_min",
+                                        "posture_debounce_sec", "standup_reset_sec",
                                         "camera_enabled", "quiet_hours"}
 
 

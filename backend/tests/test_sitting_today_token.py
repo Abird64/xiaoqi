@@ -101,6 +101,21 @@ def test_day_roll_drops_cross_day_gap(monkeypatch):
     assert snap["standup_count"] == 0
 
 
+def test_day_roll_via_snapshot_drops_next_delta(monkeypatch):
+    """12-15 pi 二轮 M1：snapshot() 也可能先撞零点（GET /api/state 开屏时调）。
+    roll 后 _last_ts 必须清掉，否则下一帧 feed 用昨天的 _last_ts 算 delta，
+    7200s 空档背进新一天。"""
+    s = SittingToday()
+    s.feed(_ev("upright", 0))
+    s.feed(_ev("upright", 30_000))
+    assert s.snapshot()["upright_sec"] == 30
+    monkeypatch.setattr("xiaoqi.store.sitting_today._today", lambda: "2000-01-02")
+    assert s.snapshot()["upright_sec"] == 0     # snapshot 先撞零点（新账本 0）
+    s.feed(_ev("upright", 30_000 + 7_200_000))  # +2h 空档后的帧
+    assert s.snapshot()["upright_sec"] == 0     # 不背 7200s
+    assert s.snapshot()["standup_count"] == 0
+
+
 def test_sitting_channel_not_consumed():
     """D-016：type=sitting 的抽检结果绝不能混进状态机口径统计。"""
     s = SittingToday()
