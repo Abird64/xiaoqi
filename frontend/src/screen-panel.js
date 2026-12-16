@@ -29,10 +29,12 @@ const CORNERS_LOCAL = [
 const TABS = ['overview', 'settings', 'pairing', 'import', 'privacy'];
 const TAB_LABEL = { overview: '概览', settings: '设置', pairing: '配对', import: '导入', privacy: '隐私' };
 
-/** 协议 §4.1 pose_state 枚举的中文展示（协议冻结，6 值稳定；未知值按原文显示） */
+/** 协议 §4.1 pose_state 枚举的中文展示（协议冻结，6 值稳定；未知值按原文显示）
+ *  2026-12-16 起抽检通道 sitting 的 state 为模型输出 normal / abnormal，一并补上 */
 const POSE_LABEL = {
   upright: '坐直', slouch: '驼背', desk_hunch: '伏案',
   away: '离开', drinking: '喝水', unknown: '检测中',
+  normal: '正常', abnormal: '异常',
 };
 
 function esc(s) {
