@@ -69,7 +69,7 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
             source = SimThread(cfg, hub, rules, machine, calib)
             source.start()
             log.info("数据源已启动：模拟(--sim)")
-        elif spot is not None and spot.estimator.ok:
+        elif spot is not None and spot.estimator.ok and spot.classifier.ok:
             spot.start()
             log.info("坐姿抽检已启动：每 %ss 一次，摄像头 #%s",
                      spot.interval, spot.camera_index)
@@ -347,11 +347,14 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
                 "calibrated": calib.done, "sim": sim,
                 # D-016：真实姿态只来自抽检；"sim" 是 --sim 合成数据，None = 没有姿态源
                 "pose_source": ("sim" if sim else
-                                ("spot_check" if spot is not None and spot.estimator.ok
+                                ("spot_check" if (spot is not None
+                                                  and spot.estimator.ok
+                                                  and spot.classifier.ok)
                                  else None)),
                 "sitting": {
                     "enabled": spot is not None,
                     "model_ready": bool(spot and spot.estimator.ok),
+                    "classifier_ready": bool(spot and spot.classifier.ok),
                     "rounds": spot.rounds if spot else 0,
                     "interval_sec": spot.interval if spot else None,
                     "last_error": spot.last_error if spot else None,

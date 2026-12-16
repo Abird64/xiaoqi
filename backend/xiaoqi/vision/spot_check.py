@@ -23,6 +23,7 @@ import time
 
 from ..hub import now_ms
 from ..rules import sitting_rules
+from ..rules.posture_classifier import PostureClassifier
 from . import camera_util
 from .pose_lw import LWPoseEstimator
 
@@ -58,8 +59,15 @@ class SpotCheckThread(threading.Thread):
             height_size=int(getattr(cfg, "sitting_height_size", 256)),
             num_threads=int(getattr(cfg, "sitting_torch_threads", 1)),
         )
+        # 坐姿判定模型（67 维特征 MLP，5 种子集成，输出 normal/abnormal）
+        self.classifier = PostureClassifier(
+            model_path=getattr(cfg, "sitting_posture_model", ""),
+            threshold=getattr(cfg, "sitting_posture_threshold", None),
+        )
         if not self.estimator.ok:
             self.last_error = self.estimator.last_error
+        elif not self.classifier.ok:
+            self.last_error = self.classifier.last_error
 
     # ------------------------------------------------------------------ 控制
     def stop(self) -> None:
@@ -137,11 +145,58 @@ class SpotCheckThread(threading.Thread):
         pts = people[0]["pts"]
         metrics = sitting_rules.compute_metrics(
             pts, w, h, float(getattr(self.cfg, "sitting_margin_ratio", 0.03)))
-        state, conf, reason = sitting_rules.classify(metrics, self.cfg)
+
+        # ---- 关键点守卫（2026-12-16 接入模型后）----
+        # 训练数据没有头部出画的样本；识别不到鼻子或双眼时拦截为 unknown，
+        # 不送进分类模型（否则等于让模型在分布外样本上硬猜）。
+        if len(pts) < int(getattr(self.cfg, "sitting_min_visible_kpts", 4)):
+            result.update(ok=True, state="unknown", confidence=0.0,
+                          reason=f"too_few_kpts:{len(pts)}",
+                          reason_text=sitting_rules.reason_text(
+                              f"too_few_kpts:{len(pts)}"),
+                          metrics=metrics,
+                          pose_score=round(float(people[0]["score"]), 3))
+            return result
+        if not sitting_rules.has_face_keypoints(pts):
+            result.update(ok=True, state="unknown", confidence=0.0,
+                          reason="missing_face_kpts",
+                          reason_text=sitting_rules.reason_text(
+                              "missing_face_kpts"),
+                          metrics=metrics,
+                          pose_score=round(float(people[0]["score"]), 3))
+            return result
+        if metrics.get("edge_clipped"):
+            result.update(ok=True, state="unknown", confidence=0.0,
+                          reason="edge_clipped",
+                          reason_text=sitting_rules.reason_text("edge_clipped"),
+                          metrics=metrics,
+                          pose_score=round(float(people[0]["score"]), 3))
+            return result
+
+        # ---- 坐姿分类模型判定（normal / abnormal）----
+        if not self.classifier.ok:
+            result["error"] = self.classifier.last_error or "坐姿分类模型不可用"
+            return result
+        try:
+            pred = self.classifier.predict(pts, w, h)
+        except Exception as e:
+            log.exception("坐姿分类模型推理失败")
+            result["error"] = f"坐姿分类模型推理失败：{type(e).__name__}: {e}"
+            return result
+
+        label = pred["label"]
+        prob_normal = float(pred["prob_normal"])
+        reason = "model_normal" if label == "normal" else "model_abnormal"
+        # confidence = 模型预测类的概率（不是关键点置信度）
+        confidence = round(max(prob_normal, float(pred["prob_abnormal"])), 4)
         result.update(
-            ok=True, state=state, confidence=conf, reason=reason,
-            reason_text=sitting_rules.reason_text(reason),
+            ok=True, state=label, confidence=confidence, reason=reason,
+            reason_text=(f"{sitting_rules.reason_text(reason)}"
+                         f"（normal 概率 {prob_normal:.2f}，阈值 {pred['threshold']:.2f}）"),
             metrics=metrics, pose_score=round(float(people[0]["score"]), 3),
+            label=label, prob_normal=prob_normal,
+            prob_abnormal=pred["prob_abnormal"],
+            model_threshold=pred["threshold"],
         )
         return result
 
@@ -149,6 +204,9 @@ class SpotCheckThread(threading.Thread):
     def run(self) -> None:
         if not self.estimator.ok:
             log.error("坐姿抽检未启动：%s", self.last_error)
+            return
+        if not self.classifier.ok:
+            log.error("坐姿抽检未启动（坐姿分类模型不可用）：%s", self.last_error)
             return
 
         log.info("坐姿抽检已启动：每 %s 秒一次（摄像头 #%s）",
@@ -177,6 +235,7 @@ class SpotCheckThread(threading.Thread):
 
         self._drop_camera()
         self.estimator.close()
+        self.classifier.close()
         log.info("坐姿抽检已停止")
 
     def _publish(self, result: dict) -> None:
@@ -227,6 +286,7 @@ class SpotCheckThread(threading.Thread):
             "next_ts": self._next_ts,
             "rounds": self.rounds,
             "model_ready": self.estimator.ok,
+            "classifier_ready": self.classifier.ok,
             "camera_ready": self._cap is not None,
             "last_error": self.last_error,
             "result": self.latest,
