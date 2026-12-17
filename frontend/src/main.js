@@ -316,18 +316,7 @@ const VIEWS = {
 const VIEW_CYCLE = ['default', 'desk', 'chair']; // 「视角方式」循环序
 let viewIdx = 0;
 
-/** 工具 → 机位 / toast 文案（语义对齐界面原型第二节物件×功能表） */
-const TOOL_MAP = {
-  pc:       { view: 'monitor',  toast: '演示占位 · 电脑屏 = 设置/配对/导入/隐私容器（内容 XQ-006 填）' },
-  config:   { view: 'monitor',  toast: '演示占位 · 提醒阈值/静默时段在电脑屏「设置」窗' },
-  import:   { view: 'monitor',  toast: '演示占位 · 手动导入健康数据在电脑屏「导入」窗' },
-  monitor:  { view: 'monitor',  toast: '演示占位 · 显示器 = 前台应用时长可视化位（XQ-006）' },
-  mirror:   { view: 'mirror',   toast: '演示占位 · 镜子 = 坐姿校准入口（UC-01/07）' },
-  // （pulse 删后 target 已是死字段：全表不再带 target）
-  // 日历的 toast 不再写死：点它时读当前步数快照（见 calendarToast）
-  calendar: { view: 'calendar', toast: null },
-  mug:      { view: 'mug',      card: 'drink', toast: '水杯 · 数据卡看今日喝水，「记一杯」才记录' },
-};
+const COMPUTER_TABS = { pc: 'overview', config: 'settings', import: 'import' };
 
 // 直达机位：?view=calendar / desk / ... —— 截图取证与演示脚本用（工具条之外的第二个入口）
 if (study) {
@@ -497,6 +486,7 @@ function restorePolar() {
 }
 
 function handleTool(tool) {
+  hud.hideCard();
   if (tool === 'camera') {
     hud.showCard('privacy');
     return;
@@ -510,17 +500,10 @@ function handleTool(tool) {
     // 统一走 goView：pi 终验抓的漏网——手改 currentView 绕过淡出管理，
     // monitor→「视角方式」回房间后残留一只 8% 半透明怪兽
     goView(VIEW_CYCLE[viewIdx]);
-    hud.showToast(`视角方式 → ${VIEW_CYCLE[viewIdx]}`);
+    hud.showToast(['房间全景', '桌面近景', '伙伴特写'][viewIdx]);
     return;
   }
-  const m = TOOL_MAP[tool];
-  if (!m) return;
-  goView(m.view); // 统一走 goView：relaxPolar / monitor 伙伴淡出 / currentView 一处管
-  if (m.card) {
-    hud.showCard(m.card);
-    if (m.card === 'drink') hud.setDrinkCard(normalizeDrink(drink));
-  }
-  hud.showToast(tool === 'calendar' ? calendarToast() : m.toast);
+  openObject(COMPUTER_TABS[tool] ? 'monitor' : tool, COMPUTER_TABS[tool]);
 }
 
 // ---- 自适应窗口 ----
@@ -654,31 +637,29 @@ async function handleCalibrate() {
   }
 }
 
+function openObject(name, tab) {
+  const action = PICK_ACTIONS[name];
+  if (!action) return pullBack();
+  hud.hideCard();
+  goView(action.view);
+  if (action.panel) screenPanel.open(tab);
+  if (action.card) {
+    hud.showCard(action.card);
+    if (action.card === 'calibrate') refreshCalibrateState();
+    if (action.card === 'drink') hud.setDrinkCard(normalizeDrink(drink));
+  }
+  if (action.toast === 'calendar') hud.showToast(calendarToast());
+}
+
 createInteract(canvas, {
   camera: viewer.camera,
   scene,
   onPick(name) {
-    const action = PICK_ACTIONS[name];
-    if (!action) {
-      pullBack();
-      return;
-    }
-    if (action.view) goView(action.view);
-    if (action.panel === 'computer') {
-      fadePartnerForMonitor(true); // 桌前正视位相机在伙伴头侧，特写期间淡出（pi 三验方案 A）
-      screenPanel.open();
-    } else if (action.card) {
-      hud.showCard(action.card);
-      if (action.card === 'calibrate') refreshCalibrateState();
-      if (action.card === 'drink') hud.setDrinkCard(normalizeDrink(drink));
-    }
-    // 日历 toast 不走 action.toast（那里是 null 占位）：按物件名直接念快照——
-    // 12-15 pi 审核：判 action.toast==='calendar' 恒 false，点日历不出 toast
-    if (name === 'calendar') hud.showToast(calendarToast());
-    else if (action.toast) hud.showToast(action.toast);
+    openObject(name);
   },
   onBlank() {
     if (currentView !== 'default') pullBack();
+    else hud.hideCard();
   },
 });
 
