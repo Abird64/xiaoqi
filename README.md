@@ -7,7 +7,7 @@
 > 技术上是健康数据工具，呈现上是一件**值得反复看的多媒体作品**。
 
 <p>
-<img alt="status" src="https://img.shields.io/badge/status-M1--开发中-brightgreen">
+<img alt="status" src="https://img.shields.io/badge/status-M2·判定调校中-orange">
 <img alt="platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-blue">
 <img alt="stack" src="https://img.shields.io/badge/stack-Python%20%2B%20Three.js-informational">
 <img alt="license" src="https://img.shields.io/badge/license-TBD-lightgrey">
@@ -37,22 +37,22 @@
 
 | 优先级 | 功能 | 说明 |
 |---|---|---|
-| **P0 必做** | 姿态感知 | 摄像头每 60s 抽一帧，Lightweight OpenPose 估计人体关键点，判定姿态状态（坐直 / 驼背 / 伏案 / 起身 / 喝水） |
+| **P0 必做** | 姿态感知 | 摄像头每 60s 抽一帧，Lightweight OpenPose 估计 18 个关键点，**坐姿分类模型**判定 `normal` / `abnormal`（异常含驼背、歪头等），配关键点守卫（D-018） |
 | **P0 必做** | 低多边形 3D 房间世界 | 卡通小房间（墙角 + 桌椅 + 电脑），健康伙伴形象随姿态状态变化 |
 | **P0 必做** | 状态驱动 | 状态机 + 有限套动画 + 过渡补间，**不**做逐帧骨骼绑定 |
-| **P1 重要** | 行为记录 | Windows 前台应用焦点 / 时长（本地轻量、无隐私风险），在房间中可视化回应 |
+| **P1 重要** | 行为记录 | Windows / Linux(X11) 前台应用焦点 / 时长（本地轻量、无隐私风险），在房间中可视化回应 |
 | **P1 重要** | 定时健康提醒 | 喝水 / 久坐，以角色的「行动 / 表情」而非弹窗提醒 |
-| **P2 增强** | 手机多源数据 | 步数 / 静止状态，经 Android App（[`android/`](android/README.md)）上报同步到程序 |
+| **P2 增强** | 手机多源数据 | 步数经 Android App（[`android/`](android/README.md)）上报；应用时长在 App 内本地统计展示（上报未接入协议） |
 
-### 姿态判定逻辑（初步）
+### 姿态判定（坐姿分类模型，D-018 · 2026-12-16）
 
-- **采样**：不做实时推理。抽检线程每 60 秒抓一帧摄像头画面，用 Lightweight OpenPose（CPU，单帧 0.1–0.3 s，见 D-014 性能记录）出 18 个关键点。
-- **指标**：以头前倾角（颈→耳与竖直夹角）、躯干前倾角等客观几何量判定状态；关键点缺哪个就少算哪个，不硬凑骨架。
-- **判定**：超过阈值（默认头前倾 ≥ 58° → 驼背；躯干前倾 ≥ 20° → 伏案）即判为对应状态，健康伙伴相应表现。
-- **与 `pose_state` 六枚举的关系**：抽检复用同一套枚举词汇，实际产出 `unknown` / `upright` / `slouch` / `desk_hunch` / `away` 五个（`drinking` 不在抽检判定内），走**独立通路** `type:"sitting"`，**不进状态机**——没有防抖 / 滞回 / 持续时长统计，也不与实时状态合并统计。真机模式下没有输入驱动状态机，`type:"state"` 只由 `--sim` 的模拟通路产生，供前端开发。
-- **校准**：启动时引导「坐直」采集基准是 M2 的目标；当前抽检判定用绝对阈值，尚未接入校准。
+- **采样**：不做实时推理。抽检线程每 60 秒抓一帧摄像头画面，用 Lightweight OpenPose（CPU，见 D-014 性能记录）出 18 个关键点。
+- **守卫**：关键点过少（`too_few_kpts`）、识别不到鼻子或双眼（`missing_face_kpts`）、头部贴边出画（`edge_clipped`）一律判 `unknown`，不送模型——训练数据没有头部出画样本，分布外样本让模型硬猜不可信。
+- **判定**：67 维几何特征 → `PostureMLP`（5 种子集成，checkpoint `backend/models/posture_model.pt` **随仓库提交**，clone 即有），输出 `normal` / `abnormal` 与预测概率；阈值默认 0.5（`sitting.posture_threshold` 可调）。异常不细分：驼背、歪头等都归 `abnormal`。
+- **与状态机的关系**：抽检走**独立通路** `type:"sitting"`，不进状态机（D-016）；`pose_state` 六枚举仍只用于 `type:"state"` 帧 / `--sim` 模拟通路。字段语义见协议 §3.6。
+- **可逆**：旧绝对阈值判定 `sitting_rules.classify` 保留未删，可随时切回。
 
-> ⚠️ 阈值调校是唯一硬骨头，容易误报 / 漏报，需要留足实测时间。
+> ⚠️ 模型 16 视频留一 acc 0.895、正常类精确率约 0.69（D-018）——**不能当成已解决**。补数据、建独立测试集、AC-07 真机 30 分钟实测是 M2 的主要工作。
 
 ---
 
@@ -67,7 +67,7 @@
                        │ WebSocket 实时推状态 / HTTP 接口收手机上报
 ┌──────────────────────▼───────────────────────────────────┐
 │  计算层（后端 · Python）                                  │
-│  FastAPI + LW 姿态抽检 + 状态机 + 提醒调度 + SQLite      │
+│  FastAPI + LW 姿态抽检 + 坐姿分类模型 + 状态机 + 提醒调度 + SQLite │
 └──────────────────────┬───────────────────────────────────┘
                        │
 ┌──────────────────────▼───────────────────────────────────┐
@@ -81,11 +81,11 @@
 
 | 层 | 选型 |
 |---|---|
-| 感知（姿态） | Lightweight OpenPose（CPU，640×480 单帧 114 ms / height 384 时 273 ms，60s 周期抽检） |
+| 感知（姿态） | Lightweight OpenPose（CPU，60s 周期抽检）+ 坐姿分类模型 `PostureMLP`（67 维特征 → 5 种子 MLP 集成，D-018） |
 | 感知（行为） | pywin32 / psutil（Windows 前台应用）；Linux 用 X11 `XGetInputFocus` / `xdotool`（Wayland 需 `xdg-desktop-portal`，未落地，见 D-015） |
-| 感知（手机） | Android 原生 App（[`android/`](android/README.md)，D-009）：`TYPE_STEP_COUNTER` → `POST /api/ingest/health`（`source=android-app`，60s 幂等）；手机应用时长未实现 |
+| 感知（手机） | Android 原生 App（[`android/`](android/README.md)，D-009）：`TYPE_STEP_COUNTER` → `POST /api/ingest/health`（`source=android-app`，60s 幂等）；应用时长为 App 内本地统计（`UsageStatsManager`），`screen_minutes` / `top_apps` 尚未上报 |
 | 后端 | Python + FastAPI + WebSocket |
-| 前端 | Three.js + glTF low-poly 模型 + 动画片段混合（3D 优先；工期 / 性能不达标则降级 2.5D 等距精灵 + 视差，状态驱动内核不变） |
+| 前端 | Three.js + 程序化 low-poly 场景 + glTF / 动画片段混合（3D 房间世界已落地，见 `frontend/src/scene/`） |
 | 存储 | SQLite（本地） |
 | 平台 | Windows（组员机）/ Linux（本机 Ubuntu · Wayland 开发与验收）+ 外置 USB 摄像头 |
 
@@ -107,20 +107,19 @@
 
 ## 项目状态
 
-**当前阶段：M1 · 工具导通（W4，骨架开工中）**
+**当前阶段：M2 · 判定调校（分类模型已接入，实测与补数据进行中）**
 
-- [x] 项目定名 **小栖**，一句话需求 **陪伴式集中展示多源健康数据**
-- [x] 平台确定 **Windows / Linux 双端 + 外置 USB 摄像头**（D-015：一套实现，摄像头后端按平台自动选）
-- [x] 手机端接入路线：D-002 协议优先；D-009 改为 **Android 原生 App**（[`android/`](android/README.md)，当前实现步数链路）
-- [x] Android 步数 App 工程落地：前台计步、`POST /api/ingest/health`、开机/Job 兜底、真机验收清单
-- [x] 文档分层定案：**GitHub 只留技术，进度/分工进腾讯文档**（D-006）
-- [x] 代码目录结构 + 单进程进程模型 + 交付形态（D-007）
-- [x] 四人方向重排：A 前端 / C 后端（D-008）
-- [x] 项目骨架落地（`backend/` 按 D-007 单进程事件总线）
-- [x] 姿态源收敛为 LW 抽检，只保留抽检链 + `--sim`（D-016）
-- [ ] 接口协议 v0.1 冻结（XQ-006，9/24）
-- [ ] M1 六条验收标准逐条跑通（真机）
-- [ ] 美术风格参考（low-poly / 粘土风，XQ-010）
+- [x] M1 · 工具导通：摄像头 → 抽检判定 → 前端呈现全链路跑通
+- [x] 项目骨架落地（`backend/` 按 D-007 单进程事件总线）；姿态源收敛为 LW 抽检 + `--sim`（D-016）
+- [x] 接口协议 v0.2 收官：喝水计数、久坐当日统计、提醒引擎真链路、令牌重置
+- [x] Android 端：步数上报 + 应用时长本地统计（D-009，[`android/`](android/README.md)）
+- [x] 坐姿判定升级为分类模型：67 维特征 MLP 5 种子集成，`normal` / `abnormal`（D-018）
+- [x] 前端 3D 房间世界 + 健康伙伴（森林猫头鹰）多状态呈现
+- [ ] M2 判定调校：补训练数据、建独立测试集、AC-07 真机 30 分钟实测
+- [ ] 行为采集 Wayland 支持（P10 / D-015，当前仅 X11）
+- [ ] 仓库 License（P6）
+
+> 进度 / 分工的细粒度状态看[腾讯文档](https://docs.qq.com/aio/DWnRRSmRXYUdIbHRw)看板（D-006：GitHub 只留技术）。
 
 ---
 
@@ -141,7 +140,7 @@ python -m venv .venv                      # 只做一次
 ```
 
 - 摄像头后端按平台自动选（Windows DSHOW → MSMF → ANY，Linux V4L2 → ANY），见 `backend/xiaoqi/vision/camera_util.py`；不要在业务代码里写 `CAP_*`。
-- 姿态只能来自坐姿抽检：`torch` + `torchvision` 与 LW 仓库、权重是**必需**依赖，步骤见 [`backend/models/README.md`](backend/models/README.md)。没准备好时后端照常起服务，但**没有姿态数据**（`GET /api/health` 的 `sitting.model_ready=false`、`pose_source=null`，`last_error` 写明缺哪一步；WS 客户端会收到 `POSE_UNAVAILABLE` 错误帧），不会降级到其它姿态源（D-016）；`--sim` 仍可无摄像头开发前端。
+- 姿态只能来自坐姿抽检：`torch` + `torchvision`（CPU 版）与 LW 仓库、权重是**必需**依赖，步骤见 [`backend/models/README.md`](backend/models/README.md)。坐姿分类模型 checkpoint（`posture_model.pt`）随仓库提交，clone 即有，无需额外下载。都没准备好时后端照常起服务，但**没有姿态数据**（`GET /api/health` 的 `sitting.model_ready=false` / `sitting.classifier_ready=false`、`pose_source=null`，`last_error` 写明缺哪一步），不会降级到其它姿态源（D-016）；`--sim` 仍可无摄像头开发前端。
 - 前端：`cd frontend && npm install && npm run dev`（`?ws=ws://127.0.0.1:8000/ws` 指向后端）。
 
 ---
@@ -168,7 +167,7 @@ cd android
 python tools\dev_server.py --port 8765 --token xiaoqi-demo
 ```
 
-已知边界：只做步数，`screen_minutes` / `top_apps` 未实现；APK 为调试签名；首次安装从 0 开始计步。
+已知边界：上报只含步数（`screen_minutes` / `top_apps` 未接入协议，应用时长目前在 App 内本地统计展示）；APK 为调试签名；首次安装从 0 开始计步。
 详细说明、测试与真机验收清单见 [`android/README.md`](android/README.md) 和 [`android/docs/`](android/docs/README.md)。
 
 ---
