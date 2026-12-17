@@ -14,7 +14,6 @@ export function makeUpperLid(eye, fabric, side) {
   for (let i=0; i<position.count; i++) {
     const row = Math.floor(i/(cols+1));
     (row >= rows-2 ? lash : wool).toArray(pigment.array,i*3);
-    uv.setXY(i,uv.getX(i)*.15,uv.getY(i)*.24);
   }
   const lid = new T.Mesh(geo,fabric);
   lid.name = 'upper-lid';
@@ -48,9 +47,11 @@ export function makeUpperLid(eye, fabric, side) {
         const surface = cornea(px,py,z)+.003+.001*z;
         const depth = T.MathUtils.lerp(faceDepth(px,py)-.003,surface,fold);
         position.setXYZ(i,u,v,depth);
+        uv.setXY(i,(px+.5)*.56,py+.5);
       }
     }
     position.needsUpdate = true;
+    uv.needsUpdate = true;
     geo.computeVertexNormals();
     geo.computeBoundingSphere();
   };

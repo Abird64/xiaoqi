@@ -8,10 +8,10 @@ function fleeceUV(geometry,w,h,d) {
 }
 
 // 用经纬网生成对称的填充玩偶曲面。纵向比横向更扁，下半部更饱满。
-export function stuffed(w,h,d, taper=0, power=.85, segments=48) {
+export function stuffed(w,h,d, taper=0, power=.85, segments=48, fineWeave=false) {
   const geo = new T.SphereGeometry(1,segments,segments/2);
   const p = geo.attributes.position;
-  fleeceUV(geo,w,h,d);
+  if (!fineWeave) fleeceUV(geo,w,h,d);
   const pow = v => Math.sign(v)*Math.abs(v)**power;
   for (let i=0; i<p.count; i++) {
     const y = pow(p.getY(i));
@@ -60,13 +60,13 @@ export function faceDepth(x,y,side=1) {
 }
 
 const outline = new T.CatmullRomCurve3([
-  [0,.073],[.047,.121],[.112,.135],[.169,.11],[.213,.054],
+  [0,.076],[.047,.129],[.112,.153],[.169,.129],[.213,.067],
   [.234,-.022],[.218,-.092],[.17,-.13],[.092,-.155],[0,-.166],
 ].map(([x,y])=>new T.Vector3(x,y,0)));
 
 // 眼球、眼睑与高光全部以脸盘为基准。眼白外沿埋入眼窝，角膜仅微微隆起。
 export const eyeX = .111;
-export const eyeY = -.001;
+export const eyeY = .006;
 export const eyeWidth = .053;
 export const eyeHeight = .054;
 export function cornea(x,y,z) {

@@ -137,7 +137,7 @@ function buildHead(head, fabric) {
     iris.add(lens,0xffffff,0,0,0);
     iris.finish().castShadow = false;
     const glints = plush(eye,shine);
-    for (const [gx,gy,radius] of [[-s*.015,.024,.008],[.018,-.012,.0028]]) {
+    for (const [gx,gy,radius] of [[-s*.015,.023,.0095],[.018,-.012,.0018]]) {
       const spot = new T.CircleGeometry(radius,20);
       const pos = spot.attributes.position;
       for (let i=0;i<pos.count;i++) {
@@ -201,9 +201,10 @@ function buildBody(body,fabric) {
     }
   }
   for (const s of sides) {
-    oval(gold,s*.115,.044,.177,.062,.043,.051);
+    add(stuffed(.062,.047,.051,-.08,.68,24,true),gold,s*.115,.046,.177);
     for (let i=-1;i<=1;i++) {
-      oval(gold,s*(.115+i*.034),.054,.197,.029,.062-.008*Math.abs(i),.043,-s*i*.23,-.28);
+      add(stuffed(.026,.055-.005*Math.abs(i),.039,-.09,.75,24,true),gold,
+        s*(.115+i*.035),.053,.197,-.23,0,-s*i*.25);
     }
   }
   // 尾根埋入后腰，下层贴近坐面，中层向后翘，外层在背面展开。
@@ -360,12 +361,12 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
       wing.rotation.order = 'ZYX';
       wing.scale.y = 1.04 + .25*typing + .14*pose.sip - .19*fold;
       wing.position.x = sides[i]*(.196+.044*fold-.048*pose.sip);
-      wing.position.y = .267-.073*fold;
-      wing.scale.z = 1-.23*fold;
+      wing.position.y = .267-.115*fold;
+      wing.scale.z = 1-.28*fold;
       wing.position.z = .051+.078*fold+.025*typing*(1-T.MathUtils.smoothstep(pose.lean,.04,.25));
-      wing.getObjectByName("flight-feathers").rotation.y = -sides[i]*(1.52*typing + .14 + .29*fold);
+      wing.getObjectByName("flight-feathers").rotation.y = -sides[i]*(1.52*typing + .14 + .45*fold);
       wing.rotation.x = -T.MathUtils.lerp(pose.reach+tapping,1.79,fold)*(1-stretch);
-      wing.rotation.z = sides[i]*stretch*2.34;
+      wing.rotation.z = sides[i]*(stretch*2.34-.29*fold);
       wing.rotation.y = -sides[i]*(.24+.32*pose.sip+1.03*fold);
     });
     cup.visible = pose.sip>.1;
