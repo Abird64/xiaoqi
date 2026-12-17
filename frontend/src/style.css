@@ -910,3 +910,14 @@ body:has(.screen-panel:not([hidden])) .hud-summary,
   .study .sp-settings td:first-child { border: 0; padding-bottom: 0; font-weight: 600; }
   .study .sp-input { font-size: 16px; }
 }
+
+.sp-week { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sp-week tr > :not(:first-child) { text-align: right; }
+.sp-week tbody tr:first-child { color: var(--hud-info); font-weight: 600; }
+.sp-step-value { display: flex; justify-content: flex-end; align-items: center; gap: 10px; }
+.sp-step-value meter { width: 10vw; max-width: 124px; margin-right: auto; }
+.sp-step-value meter::-webkit-meter-optimum-value { background: #719b7d; }
+@media (max-width: 560px) {
+  .sp-step-value meter { display: none; }
+  .sp-week { font-size: 12px; }
+}

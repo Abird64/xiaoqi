@@ -22,11 +22,13 @@ npm run dev       # http://localhost:5173
 
 | 物件 | 功能 | 链路 |
 |---|---|---|
-| 显示器 | 应用浮窗（居中浮窗 + 电脑边框，不再投影贴屏 mesh）：概览 / 设置 / 配对 / 导入 / 隐私 | `GET /api/state`、`GET /api/settings`、`POST /api/settings`、`GET /api/token`、`POST /api/token/reset`、`GET /api/history` |
+| 显示器 | 应用浮窗（居中浮窗 + 电脑边框，不再投影贴屏 mesh）：概览 / 近七天 / 设置 / 配对 / 导入 / 隐私 | `GET /api/state`、`GET /api/settings`、`POST /api/settings`、`GET /api/token`、`POST /api/token/reset`、`GET /api/history` |
 | 镜子 | 坐姿校准卡（重置基准） | `POST /api/calibration/reset` |
 | 健康卡片的隐私按钮 | 隐私状态快捷浮卡 | 静态口径说明 |
 | 日历本 | 当日健康概览（推近看卡面 + 念步数/喝水） | WS phone/drink 快照 |
 | 水杯 | 点开**数据卡**（今日喝水 + 上次时间），卡内「记一杯」才上报（点击≠记录） | `POST /api/ingest/drink` |
+
+「近七天」从 `GET /api/history/daily` 读取东八区每日步数、饮水杯数和坐姿抽检次数。模拟姿态不算抽检。
 
 电脑设置只提交改动的字段，保存在本机 SQLite 中。未改动项沿用启动配置。摄像头开关需要重启后端，且受配置文件的摄像头和抽检开关约束。
 

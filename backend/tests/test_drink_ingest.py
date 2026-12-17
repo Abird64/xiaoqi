@@ -121,18 +121,16 @@ def test_http_bad_ts_400(client):
     assert r.json()["error"] == "INVALID_FIELD"
 
 
-def test_state_endpoint_includes_drink():
+def test_state_endpoint_includes_drink(tmp_path):
     """增 2：GET /api/state 带 drink 块（在 main.create_app 上验装配）。
 
     create_app 默认 Config：token 为空会在构造时随机生成 → 从 app.state
     里把真令牌拿出来打。db_path 落 tmp_path，不碰开发机真库。
     """
     import secrets
-    import tempfile
-    from pathlib import Path
     from xiaoqi.main import create_app
     real_cfg = Config(token=secrets.token_urlsafe(8),
-                      db_path=Path(tempfile.gettempdir()) / "xq-test-drink.db")
+                      db_path=tmp_path / "drink.db")
     app = create_app(real_cfg, sim=True)
     c = TestClient(app)
     with c:   # 触发 lifespan：source 才挂到 app.state
@@ -148,3 +146,9 @@ def test_state_endpoint_includes_drink():
         assert st2["drink"]["count_today"] == 1
         with c.websocket_connect("/ws") as ws:
             assert ws.receive_json()["drink"] == st2["drink"]
+    with TestClient(create_app(real_cfg, sim=True)) as restarted:
+        assert restarted.get("/api/state").json()["drink"] == st2["drink"]
+        days = restarted.get("/api/history/daily").json()["days"]
+        assert len(days) == 7
+        assert days[0]["cups"] == 1
+        assert days[1]["cups"] is None

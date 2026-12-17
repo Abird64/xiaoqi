@@ -18,8 +18,8 @@
 
 import { describePhone } from './steps.js';
 
-const TABS = ['overview', 'settings', 'pairing', 'import', 'privacy'];
-const TAB_LABEL = { overview: '概览', settings: '设置', pairing: '配对', import: '导入', privacy: '隐私' };
+const TABS = ['overview', 'week', 'settings', 'pairing', 'import', 'privacy'];
+const TAB_LABEL = { overview: '概览', week: '近七天', settings: '设置', pairing: '配对', import: '导入', privacy: '隐私' };
 
 /** 协议 §4.1 pose_state 枚举的中文展示（协议冻结，6 值稳定；未知值按原文显示） */
 const POSE_LABEL = {
@@ -181,13 +181,42 @@ export function createScreenPanel({ onClose, getPlantProgress } = {}) {
     fileEl.addEventListener('change', () => onImportFile(fileEl.files?.[0], resultEl));
   }
 
+  async function renderWeek() {
+    const request = revision;
+    bodyEl.innerHTML = '<p class="sp-loading">正在读取近七天记录…</p>';
+    try {
+      const response = await fetch('/api/history/daily');
+      if (!response.ok) throw new Error();
+      const {days} = await response.json();
+      if (request !== revision) return;
+      const peak = Math.max(1, ...days.map(d => d.steps ?? 0));
+      const show = n => Number.isFinite(n) ? n.toLocaleString() : '—';
+      bodyEl.innerHTML = `
+        <table class="sp-table sp-week" aria-label="近七天健康记录">
+          <thead><tr><th>日期</th><th>步数</th><th>喝水（杯）</th><th>抽检（次）</th></tr></thead>
+          <tbody>${days.map((d,i) => `<tr>
+            <th scope="row">${i ? esc(d.day.slice(5).replace('-', '/')) : '今天'}</th>
+            <td><div class="sp-step-value">${Number.isFinite(d.steps)
+              ? `<meter min="0" max="${peak}" value="${d.steps}" aria-hidden="true"></meter>` : ''}
+              ${show(d.steps)}</div></td>
+            <td>${show(d.cups)}</td><td>${show(d.checks)}</td>
+          </tr>`).join('')}</tbody>
+        </table>
+        <p class="sp-note">按东八区自然日统计。步数取当天最后一次同步值，横条以这七天的最高步数为基准。「—」表示没有记录。</p>`;
+    } catch {
+      if (request !== revision) return;
+      bodyEl.innerHTML = '<p class="sp-error">暂时无法读取本机记录。</p><button class="sp-btn" type="button">重新读取</button>';
+      bodyEl.querySelector('button').onclick = renderWeek;
+    }
+  }
+
   function renderPrivacy() {
     bodyEl.innerHTML = `
       <ul class="sp-privacy">
         <li>摄像头画面：<b>不落盘 · 不上传</b>（抽检只留关键点数值）</li>
         <li>姿态数据：仅关键点角度，不存图像</li>
-        <li>前台应用：仅应用名称 + 使用时长</li>
-        <li>步数：本地记录，不上传第三方</li>
+        <li>前台应用：当前未采集</li>
+        <li>步数和喝水次数：保存在本机，喝水记录只保留每日杯数和最后一次时间</li>
       </ul>
       <button type="button" class="sp-btn" data-history>查看本地数据明细</button>
       <div data-history-out></div>
@@ -195,9 +224,9 @@ export function createScreenPanel({ onClose, getPlantProgress } = {}) {
     bodyEl.querySelector('[data-history]').addEventListener('click', async (e) => {
       const out = bodyEl.querySelector('[data-history-out]');
       out.innerHTML = '<p class="sp-loading">读取中…</p>';
-      const dayStart = new Date();
-      dayStart.setHours(0, 0, 0, 0);
-      const q = `/api/history?from=${dayStart.getTime()}&to=${Date.now()}`;
+      const now = Date.now();
+      const dayStart = Math.floor((now+28800000)/86400000)*86400000-28800000;
+      const q = `/api/history?from=${dayStart}&to=${now}`;
       try {
         const r = await fetch(q);
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -207,13 +236,13 @@ export function createScreenPanel({ onClose, getPlantProgress } = {}) {
           ? `<table class="sp-table sp-history">
               <tr><th>时间</th><th>姿态</th><th>前台应用</th><th>步数</th></tr>
               ${samples.map((s) => `<tr>
-                <td>${new Date(s.ts).toTimeString().slice(0, 8)}</td>
+                <td>${new Date(s.ts).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})}</td>
                 <td>${esc(s.pose_state ?? '—')}</td>
                 <td>${esc(s.behavior_app ?? '—')}</td>
                 <td>${s.steps ?? '—'}</td>
               </tr>`).join('')}
              </table>
-             <p class="sp-note">今日共 ${data.samples.length} 条，显示最近 20 条（GET /api/history）</p>`
+             <p class="sp-note">今日读取 ${data.samples.length} 条，显示最近 20 条（GET /api/history）</p>`
           : '<p class="sp-note">今日暂无记录。</p>';
       } catch (err) {
         out.innerHTML = `<p class="sp-error">读取失败：${esc(err.message)}</p>`;
@@ -341,6 +370,7 @@ export function createScreenPanel({ onClose, getPlantProgress } = {}) {
       if (active) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     });
     if (tab === 'overview') renderOverview();
+    else if (tab === 'week') renderWeek();
     else if (tab === 'settings') renderSettings();
     else if (tab === 'pairing') renderPairing();
     else if (tab === 'import') renderImport();

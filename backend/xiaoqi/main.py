@@ -41,6 +41,7 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
         loop = asyncio.get_running_loop()
         hub.bind_loop(loop)
         store = Store(cfg.db_path)
+        drinks.attach_store(store)
         # 只恢复用户明确保存的字段，未覆盖项仍采用本次启动配置。
         for key, value in store.read_preferences().items():
             plan = settings_plan({key: value})
@@ -283,6 +284,10 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
                     "calibrated": calib.done,
                     "camera_error": (getattr(app.state.source, "last_error", None)
                                      or (spot.last_error if spot else None))}}
+
+    @app.get("/api/history/daily")
+    def get_daily_history():
+        return {"v": 1, "days": app.state.store.daily_history(now_ms())}
 
     @app.get("/api/history")
     async def get_history(
