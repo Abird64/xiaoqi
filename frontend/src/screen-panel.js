@@ -16,6 +16,8 @@
  * 设置  GET /api/settings 与字段级更新。
  */
 
+import { describePhone } from './steps.js';
+
 const TABS = ['overview', 'settings', 'pairing', 'import', 'privacy'];
 const TAB_LABEL = { overview: '概览', settings: '设置', pairing: '配对', import: '导入', privacy: '隐私' };
 
@@ -31,7 +33,7 @@ function esc(s) {
   }[ch]));
 }
 
-export function createScreenPanel({ onClose } = {}) {
+export function createScreenPanel({ onClose, getPlantProgress } = {}) {
   const root = document.createElement('div');
   root.className = 'screen-panel';
   root.hidden = true;
@@ -77,9 +79,11 @@ export function createScreenPanel({ onClose } = {}) {
     const phone = state?.phone ?? null;
     const pose = state?.pose?.state ?? null;
     const calibrated = state?.capabilities_ready?.calibrated;
-    const steps = phone?.steps != null && Number.isFinite(Number(phone.steps)) ? Number(phone.steps).toLocaleString() : '';
-    const synced = phone?.ts ? new Date(phone.ts).toTimeString().slice(0, 8) : '';
-    const phoneStale = phone?.stale === true;
+    const stepView = describePhone(phone);
+    const plant = getPlantProgress?.();
+    const growthNote = !plant ? '同步步数后开始养成' : plant.remaining
+      ? `再走 ${plant.remaining.toLocaleString()} 步可${plant.next === '小苗' ? '长成小苗' : plant.next}`
+      : '已开花';
     const sit = sitting?.result;
     // 喝水（协议 v0.2 增 2）：drink.count_today 缺失 = 后端未实现 → 显「—」不补 0（A-04）
     const cups = state?.drink?.count_today != null && Number.isFinite(Number(state.drink.count_today))
@@ -95,7 +99,9 @@ export function createScreenPanel({ onClose } = {}) {
       : `${Math.round(sittingTotal / 60)}分钟`;
     const sinceHms = st?.since_ts ? new Date(st.since_ts).toTimeString().slice(0, 5) : null;
     const rows = [
-      ['今日步数', steps ? `${esc(steps)} 步` : '无数据', steps ? (phoneStale ? '超过 15 分钟未同步' : `手机同步 ${esc(synced)}`) : '等待手机同步'],
+      ['今日步数', stepView.value ? `${stepView.value} 步` : '无数据', esc(stepView.note)],
+      ['书架盆栽', plant ? plant.label : '—',
+        plant ? `近 7 天 ${plant.total.toLocaleString()} 步 · ${growthNote}` : growthNote],
       ['伙伴状态', pose ? (POSE_LABEL[pose] || esc(pose)) : '—', '随伙伴动作更新'],
       ['坐姿校准', calibrated === true ? '已校准' : calibrated === false ? '未校准' : '—', '点墙上镜子可重新校准'],
       ['最近坐姿抽检', sit?.state ? (POSE_LABEL[sit.state] || esc(String(sit.state))) : '等待首检', '每分钟抽检一次'],

@@ -33,7 +33,7 @@ import { createHud } from './hud.js';
 import { createCalendarFace } from './scene/calendarFace.js';
 import { createLive } from './live.js';
 import { describePhone } from './steps.js';
-import { normalizeDrink } from './drink-day.js';
+import { normalizeDrink, remainingWater } from './drink-day.js';
 import { createInteract } from './interact.js';
 import { createDaylight } from './daylight.js';
 import { createScreenPanel } from './screen-panel.js';
@@ -99,8 +99,8 @@ const calendarGroup = room.getObjectByName(NAME.calendar);
 if (calendarGroup) calendarGroup.add(calendarFace.mesh);
 
 // ---- 盆栽步数养成（界面原型场景 8：步数的拟物载体，FR-13） ----
-// 离散 4 阶段（种子/发芽/小苗/开花），成长值 = 近 7 天每日末步数之和 + 今日实时值。
-// 历史走 GET /api/history（UTC+8 墙钟分日）；拉不到时停在种子，不假装开花。
+// 离散 4 阶段（种子/发芽/小苗/开花），成长值 = 含今日的七个自然日每日最新步数之和。
+// 历史走 GET /api/history（UTC+8 墙钟分日）；没有步数时保留装饰叶片。
 const plantGrowth = createPlantGrowth(room.getObjectByName(NAME.plant), {
   onStageChange(label, total) {
     hud.showToast(`盆栽成长 → ${label}（近 7 天累计 ${total.toLocaleString()} 步）`);
@@ -163,7 +163,7 @@ function renderPhone() {
   const view = describePhone(phone, { now: Date.now(), connected: connectedForDisplay() });
   hud.setSteps(view);
   calendarFace.update(view);
-  plantGrowth.updateFromSteps(view.steps); // 盆栽只绑步数（一物一职责）
+  plantGrowth.updateFromSteps(view.steps, view.updatedTs); // 盆栽只绑步数（一物一职责）
   return view;
 }
 
@@ -254,7 +254,7 @@ function resolveWsUrl() {
 
 renderPhone(); // 首帧先按「无数据」渲染，WS 连上之前卡片也不空着
 // 相对时间与 15 分钟 stale 判定会随时间漂移，光等 WS 帧不会自己更新
-setInterval(renderPhone, 10_000);
+setInterval(() => { renderPhone(); renderCalendarDrink(); }, 10_000);
 
 const live = liveEnabled
   ? createLive({
@@ -388,9 +388,8 @@ function pulse(name, ms = 1100) {
 function calendarToast() {
   const v = renderPhone();
   const head = v.state === 'none' ? '今日步数：无数据' : `今日 ${v.value} 步`;
-  // drink 初值 null（hello 不带 drink，只有 POST/WS state 帧后才赋值）——
-  // 12-15 pi 审核抓的冷启动 TypeError：可选链
-  const cups = drink?.count_today > 0 ? ` · 喝水 ${drink.count_today} 杯` : '';
+  const count = normalizeDrink(drink)?.count_today;
+  const cups = count > 0 ? ` · 喝水 ${count} 杯` : '';
   return `日历本 · ${head}${cups} · ${v.note}`;
 }
 
@@ -417,18 +416,19 @@ async function markDrank() {
     }).then((r) => r.json());
     if (resp.ok) {
       // 本地先乐观刷新（WS 回流也带同一份，双保险），伙伴举杯动画
-      drink = { count_today: resp.count_today, last_ts: Date.now() };
+      drink = { count_today: resp.count_today, last_ts: resp.deduped ? drink?.last_ts : Date.now() };
       renderCalendarDrink();
-      hud.setDrinkCard(normalizeDrink(drink)); // 数据卡若开着就地刷新
+      if (resp.deduped) {
+        hud.showToast(`刚才已记过一杯 · 今日 ${resp.count_today} 杯`);
+        return;
+      }
       partner.setState('drinking');
       clearTimeout(sipTimer);
       sipTimer = setTimeout(() => {
         sipTimer = null;
         partner.setState(lastPoseState);
       }, 2600);
-      hud.showToast(resp.deduped
-        ? `刚才已记过一杯 · 今日 ${resp.count_today} 杯`
-        : `已记录 · 今日第 ${resp.count_today} 杯`);
+      hud.showToast(`已记录 · 今日第 ${resp.count_today} 杯`);
     } else {
       hud.showToast(`喝水记录失败：${resp.error || '未知错误'}`);
     }
@@ -448,13 +448,14 @@ async function markDrank() {
 function renderCalendarDrink() {
   const d = normalizeDrink(drink);
   hud.setDrink(d);
+  hud.setDrinkCard(d);
   calendarFace.setDrink(d);
   updateMugWater(d);
 }
 
 /**
  * 杯中水位承载当日次数（原型场景 4「杯中水位表示今日喝了几杯」）：
- * 0 杯空杯、每杯 +1/4，4 杯满。drink 为 null（后端未连接/未实现）时
+ * 0 杯满水、每杯减少 1/4，4 杯及以上见底。drink 为 null（后端未连接/未实现）时
  * 保持建模初值，不假装空杯也不假装满杯（A-04：不造假数据）。
  * 水柱 local y ∈ [0.005, 0.063]（room.js buildMug，组内未缩放前）。
  */
@@ -462,15 +463,11 @@ function updateMugWater(d) {
   const water = scene.getObjectByName('mug-water');
   const surface = scene.getObjectByName('mug-surface');
   if (!water || !surface) return;
-  const n = d && Number(d.count_today);
-  if (!Number.isFinite(n)) return; // 未连接：藏水（空杯 = 不对今日杯数做任何主张）
-  // （跨零点归零由 normalizeDrink 统一处理，这里只信传进来的口径）
-  const full = n <= 0;
-  water.visible = surface.visible = !full;
-  if (full) return;
-  const f = Math.min(n / 4, 1);
+  const f = remainingWater(d);
+  water.visible = surface.visible = f !== null && f > 0;
+  if (!water.visible) return;
   water.scale.y = f;
-  water.position.y = 0.005 + (0.058 * f) / 2; // 底面钉在 0.005，液面随 f 升
+  water.position.y = 0.005 + (0.058 * f) / 2; // 底面钉在 0.005，液面随余量变化
   surface.position.y = 0.005 + 0.058 * f + 0.0002;
 }
 
@@ -590,7 +587,10 @@ if (import.meta.env.DEV) {
 // ============================================================
 // 电脑屏浮窗（用户定稿：不再把内容投影贴到屏幕 mesh 上——点击后镜头见屏
 // 正面，内容用带电脑边框的浮窗承载；屏幕 mesh 本身只作 3D 里的「亮屏」）
-const screenPanel = createScreenPanel({ onClose: () => fadePartnerForMonitor(false) });
+const screenPanel = createScreenPanel({
+  onClose: () => fadePartnerForMonitor(false),
+  getPlantProgress: () => plantGrowth.progress,
+});
 
 /** 物件 → 动作：推近机位 + 浮卡/浮窗/提示（对齐界面原型 §二 物件×功能表）。
  *  点水杯只推近 + 出数据卡，「记一杯」是卡内显式动作——点击≠记录

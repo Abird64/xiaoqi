@@ -22,22 +22,21 @@
  * ⚠️ XQ-009 只改视觉层（贴图 / 窗外景观 / 光晕 / 闹钟造型 / 绿植造型），
  *    几何布局、坐标、机位、6 光源结构一律不动（XQ-003 定稿）。
  *
- * 五个坑（小栖 界面原型.md §六）：
- *   1. 实体墙只放镜子 + 日历两件
+ * 场景约定（小栖 界面原型.md §六）：
+ *   1. 实体墙摆放镜子、日历和书架
  *   2. 盆栽是唯一「能读数的植物」，窗外剪影不许同款
  *   3. 显示器朝房间内（+z），它是唯一 2D 容器
  *   4. away 不能设计成出门，窗前看风景就是去处
- *   5. 摄像头放显示器顶
  */
+import { furnishShelf } from './study-details.js';
 import * as THREE from 'three';
 import { PALETTE, clay, glow, roundedBox, NAME } from './materials.js';
 import { makeWallpaperTexture, makeFloorTexture, makeCityTexture } from './textures.js';
 
 export const ROOM = { size: 6, wallHeight: 3 };
 
-/** 桌高 0.75m；矮柜 0.62m；椅座 0.45m。改这几个数要同步 README。 */
+/** 桌高 0.75m；椅座 0.45m。改这几个数要同步 README。 */
 const DESK_H = 0.75;
-const CABINET_H = 0.62;
 const SEAT_H = 0.45;
 const DESK_L = 2.5;    // 桌长（沿 x）
 const DESK_D = 0.68;   // 桌深（沿 z）
@@ -207,38 +206,6 @@ function buildDesk() {
   return group;
 }
 
-function buildDeskCabinet() {
-  const group = new THREE.Group();
-  group.name = NAME.deskCabinet;
-  group.position.set(-1.475, 0, 0.05);
-  group.rotation.set(3.142, -1.568, 3.142);
-
-  const woodMat = clay(PALETTE.wood);
-  const W = 0.6, H = CABINET_H, D = 0.6;
-
-  const body = roundedBox(W, H, D, 0.02, woodMat);
-  body.name = 'cabinet-body';
-  body.position.set(0, H / 2, 0);
-  body.castShadow = true;
-  body.receiveShadow = true;
-  group.add(body);
-
-  for (let i = 0; i < 3; i++) {
-    const drawer = roundedBox(W - 0.06, H / 3 - 0.02, 0.03, 0.015, clay(PALETTE.wood, { roughness: 0.85 }));
-    drawer.name = `cabinet-drawer-${i}`;
-    drawer.position.set(0, H / 6 + i * (H / 3), D / 2 + 0.005);
-    drawer.castShadow = true;
-    group.add(drawer);
-
-    const handle = roundedBox(0.14, 0.02, 0.02, 0.008, clay(PALETTE.silver));
-    handle.name = `cabinet-handle-${i}`;
-    handle.position.set(0, H / 6 + i * (H / 3), D / 2 + 0.03);
-    group.add(handle);
-  }
-  return group;
-}
-
-// ============================================================
 // 椅子（桌前，面朝 -z 即朝桌子/窗）
 // ============================================================
 
@@ -505,89 +472,9 @@ function buildClock() {
 }
 
 // ============================================================
-// G7 盆栽（显示器旁）—— XQ-009 整体重做
-// ============================================================
-
-/**
- * XQ-003 旧版被组长判「建的很失败」：白圆柱盆 + 7 根圆锥呈刺球，读不出是植物。
- * 本版照参考图重做：
- *   - 梯形盆（上口 0.164、底 0.116、高 0.1）+ 盆沿 + 土面
- *   - 桨形叶 7 片：球形缩成扁长透镜；内 3 片高而直、外 4 片矮而张，扇形排布
- *   - 两色绿交替 + flatShading，保留「硬边 low-poly」的美术规格（原型 §8.2）
- */
-function buildPlant() {
-  const group = new THREE.Group();
-  group.name = NAME.plant;
-  // 摆位以场景定稿为准（2026-12-15 用户拍板恢复）：矮柜顶 y=0.62、柜面中心
-  // z=0.026。（原型文档写的「盆栽在桌面」不采用。）
-  group.position.set(-1.508, 0.62, 0.026); // 盆沿底=组y+0.10，坐实柜顶 0.62（pi：0.611 沉 9mm）
-
-  // 梯形盆 + 盆沿
-  const potMat = clay(0xe8e6e0, { roughness: 0.85 });
-  const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.058, 0.1, 16), potMat);
-  pot.name = NAME.plantPot;
-  pot.position.y = 0.05;
-  pot.castShadow = true;
-  pot.receiveShadow = true;
-  group.add(pot);
-
-  const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.089, 0.083, 0.02, 16), potMat);
-  rim.name = 'plant-pot-rim';
-  rim.position.y = 0.1;
-  rim.castShadow = true;
-  group.add(rim);
-
-  const soil = new THREE.Mesh(new THREE.CircleGeometry(0.08, 16), clay(0x4a3d33));
-  soil.name = 'plant-soil';
-  soil.rotation.x = -Math.PI / 2;
-  soil.position.y = 0.101;
-  group.add(soil);
-
-  // 桨形叶：单位球缩成 (宽 0.034, 长 h, 厚 0.018) 的圆透镜，长轴对齐生长方向
-  const leafGeo = new THREE.SphereGeometry(1, 12, 8);
-  const leafMat = new THREE.MeshStandardMaterial({
-    color: PALETTE.leafLight, roughness: 0.85, metalness: 0, flatShading: true,
-  });
-  const leafMatDark = new THREE.MeshStandardMaterial({
-    color: PALETTE.leafDark, roughness: 0.85, metalness: 0, flatShading: true,
-  });
-
-  // [方位角°, 叶长 m, 外张角°, 基部半径 m] —— 非等差错开、内高外垂、基部散开
-  // XQ-015：原 7 片等差 52° 全竖直同点出发读作「放射绿刺」；
-  // 改 8 片非等差，外叶 42~62° 下垂，基部沿盆内 0.02~0.05 圆周错开
-  const leaves = [
-    [0, 0.165, 12, 0.020], [38, 0.150, 24, 0.030], [91, 0.158, 15, 0.020],
-    [133, 0.128, 48, 0.045], [180, 0.145, 20, 0.025], [227, 0.118, 62, 0.050],
-    [281, 0.122, 55, 0.045], [330, 0.135, 30, 0.035],
-  ];
-  const UP = new THREE.Vector3(0, 1, 0);
-  leaves.forEach(([deg, len, tilt, base], i) => {
-    const a = (deg / 180) * Math.PI;
-    const t = (tilt * Math.PI) / 180;
-    // 生长方向：竖直方向绕方位角外张 tilt
-    const dir = new THREE.Vector3(
-      Math.cos(a) * Math.sin(t), Math.cos(t), Math.sin(a) * Math.sin(t)
-    ).normalize();
-
-    const leaf = new THREE.Mesh(leafGeo, i % 2 === 0 ? leafMat : leafMatDark);
-    leaf.name = `plant-leaf-${i}`;
-    leaf.scale.set(0.034, len, 0.018);
-    leaf.quaternion.setFromUnitVectors(UP, dir);
-    leaf.position
-      .set(Math.cos(a) * base, 0.101, Math.sin(a) * base)
-      .addScaledVector(dir, len * 0.42);
-    leaf.castShadow = true;
-    group.add(leaf);
-  });
-
-  return group;
-}
-
-// ============================================================
-// 水杯（桌面左前角）——盆栽占着矮柜顶（场景定稿），杯子落桌面南端：
+// 水杯（桌面左前角）——杯子落桌面南端：
 // 桌面顶面 y=0.609，x=-1.7、z=-0.55 在桌板 footprint（x∈[-1.85,-1.15]、
 // z∈[-2.53,-0.43]）内，避开鼠标（z∈[-1.05,-0.95]）。
-// 此前 z=-0.651 悬空在桌与柜之间的半空（两件家具都盖不到）。
 // ============================================================
 
 function buildMug() {
@@ -944,13 +831,12 @@ export function createRoom({ grid = true } = {}) {
   room.add(buildSkirting());
 
   room.add(buildDesk());
-  room.add(buildDeskCabinet());
   room.add(buildChair());
   room.add(buildMonitor());
   room.add(buildKeyboard());
   room.add(buildMouse());
   room.add(buildClock());
-  room.add(buildPlant());
+  furnishShelf(room.getObjectByName(NAME.wallLeft));
   room.add(buildMug());
 
   room.add(buildMirror());
@@ -977,4 +863,4 @@ export function createRoom({ grid = true } = {}) {
   return room;
 }
 
-export { DESK_H, DESK_L, DESK_D, CABINET_H, SEAT_H };
+export { DESK_H, DESK_L, DESK_D, SEAT_H };

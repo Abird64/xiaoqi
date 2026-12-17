@@ -138,9 +138,13 @@ def test_state_endpoint_includes_drink():
     with c:   # 触发 lifespan：source 才挂到 app.state
         st = c.get("/api/state").json()
         assert set(st["drink"].keys()) == {"count_today", "last_ts"}
+        with c.websocket_connect("/ws") as ws:
+            assert ws.receive_json()["drink"] == {"count_today": 0, "last_ts": None}
         # 点一杯 → 计数随 state 出来（走真令牌）
         r = c.post("/api/ingest/drink", json={"device_id": "t"},
                    headers={"X-Xiaoqi-Token": real_cfg.token})
         assert r.json()["count_today"] == 1
         st2 = c.get("/api/state").json()
         assert st2["drink"]["count_today"] == 1
+        with c.websocket_connect("/ws") as ws:
+            assert ws.receive_json()["drink"] == st2["drink"]

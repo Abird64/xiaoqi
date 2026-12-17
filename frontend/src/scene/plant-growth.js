@@ -9,11 +9,11 @@
  * 的成就感比连续长高更明确）：
  *   seed 种子 → sprout 发芽 → seedling 小苗 → bloom 开花
  *
- * 成长值 = 最近 7 天每日**最后一次上报**的步数之和 + 今日实时步数。
+ * 成长值 = 含今天的七个自然日，每日只计最新一次累计步数。
  *   - 历史部分走 GET /api/history（协议 §4.1 真链路），按 **UTC+8 墙钟**分日
  *     （review.md 时区红线：用 UTC 分组会跨天算错）；
  *   - 今日部分来自 WS phone 实时快照；
- *   - 历史拉不到时**停在种子阶段**（无数据不假装开花），拉到后立即升级。
+ *   - 没有数据时保留书架原有的装饰叶片，不虚构成长值。
  */
 import * as THREE from 'three';
 
@@ -24,16 +24,16 @@ const STAGES = [
   { key: 'seedling', min: 12000, label: '小苗' },
   { key: 'bloom', min: 30000, label: '开花' },
 ];
-/** 各阶段可见叶片数与整体缩放（room.js 的 8 片桨形叶） */
-const LEAF_COUNT = { seed: 0, sprout: 2, seedling: 5, bloom: 8 };
+/** 各阶段可见叶片数与整体缩放（书架上的 9 片叶） */
+const LEAF_COUNT = { seed: 0, sprout: 2, seedling: 5, bloom: 9 };
 const LEAF_SCALE = { seed: 0.45, sprout: 0.55, seedling: 0.75, bloom: 1 };
-const SEVEN_DAYS_MS = 7 * 86400_000;
+const DAY = 86400_000;
 const TZ8 = 8 * 3600_000; // UTC+8 墙钟口径（项目时间戳红线）
 
 export function createPlantGrowth(plantGroup, { onStageChange } = {}) {
-  // ---- 收集 room.js 建好的 8 片叶，记初始 scale（切阶段按比例回设，防重复乘） ----
+  // ---- 收集 书架盆栽的叶片支点，记初始 scale（切阶段按比例回设，防重复乘） ----
   const leaves = [];
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 9; i++) {
     const m = plantGroup.getObjectByName(`plant-leaf-${i}`);
     if (m) leaves.push({ mesh: m, rest: m.scale.clone() });
   }
@@ -44,7 +44,7 @@ export function createPlantGrowth(plantGroup, { onStageChange } = {}) {
     new THREE.MeshStandardMaterial({ color: 0x8a6b4f, roughness: 0.9, flatShading: true })
   );
   seed.name = 'plant-seed';
-  seed.position.set(0.005, 0.108, 0.004);
+  seed.position.set(0.005, 0.145, 0.004);
   seed.visible = false;
   plantGroup.add(seed);
 
@@ -52,7 +52,7 @@ export function createPlantGrowth(plantGroup, { onStageChange } = {}) {
   const flowerMat = new THREE.MeshStandardMaterial({ color: 0xf2d8e4, roughness: 0.8, flatShading: true });
   const flowerMatB = new THREE.MeshStandardMaterial({ color: 0xf7f4ec, roughness: 0.8, flatShading: true });
   const flowers = [];
-  [[-0.02, 0.255, 0.012, flowerMat], [0.018, 0.24, -0.014, flowerMatB], [0.008, 0.262, 0.02, flowerMat]].forEach(
+  [[-0.02, 0.343, 0.012, flowerMat], [0.018, 0.334, -0.014, flowerMatB], [0.008, 0.352, 0.02, flowerMat]].forEach(
     ([x, y, z, mat], i) => {
       const f = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 6), mat);
       f.name = `plant-flower-${i}`;
@@ -64,8 +64,10 @@ export function createPlantGrowth(plantGroup, { onStageChange } = {}) {
   );
 
   let stageKey = null;
-  let historySum = null; // null = 历史未知（还没拉到/失败），已知后 ≥0
-  let todaySteps = null;
+  let progress = null;
+  let history = [];
+  let live = null;
+  const dayOf = ts => Math.floor((ts + TZ8) / DAY);
 
   function stageFor(total) {
     let s = STAGES[0];
@@ -93,42 +95,59 @@ export function createPlantGrowth(plantGroup, { onStageChange } = {}) {
   }
 
   function recompute() {
-    if (historySum === null) {
-      // 历史未知：保持种子阶段（无数据不猜），但不覆盖已有更高阶段
-      if (stageKey === null) applyStage(STAGES[0], 0);
+    const today = dayOf(Date.now());
+    const days = new Map();
+    for (const sample of [...history,live]) {
+      if (!Number.isFinite(sample?.ts) || !Number.isFinite(sample.steps) || sample.steps < 0) continue;
+      const day = dayOf(sample.ts);
+      if (day < today-6 || day > today) continue;
+      if (!days.has(day) || days.get(day).ts <= sample.ts) days.set(day,sample);
+    }
+    if (!days.size) {
+      progress = null;
+      stageKey = null;
+      leaves.forEach(({mesh,rest}) => { mesh.visible = true; mesh.scale.copy(rest); });
+      seed.visible = false;
+      flowers.forEach(f => { f.visible = false; });
       return;
     }
-    const total = historySum + (todaySteps ?? 0);
-    applyStage(stageFor(total), total);
+    let total = 0;
+    for (const sample of days.values()) total += sample.steps;
+    const stage = stageFor(total);
+    const next = STAGES.find(s=>s.min>total);
+    progress = {label:stage.label,total,next:next?.label,remaining:next ? next.min-total : 0};
+    applyStage(stage,total);
   }
 
   return {
-    /** WS phone 快照更新时调用（steps 为 null = 今日无数据，不参与求和） */
-    updateFromSteps(steps) {
-      todaySteps = Number.isFinite(Number(steps)) ? Number(steps) : null;
+    updateFromSteps(steps,ts) {
+      if (Number.isFinite(steps) && Number.isFinite(ts) && (!live || ts >= live.ts)) {
+        live = {steps,ts};
+      }
       recompute();
     },
-    /** 拉近 7 天历史算成长值；失败静默保持现状（不下调阶段） */
     async refreshFromHistory() {
+      const to = Date.now();
+      const from = (dayOf(to)-6)*DAY-TZ8;
       try {
-        const from = Date.now() - SEVEN_DAYS_MS;
-        const r = await fetch(`/api/history?from=${from}&to=${Date.now()}`);
+        const r = await fetch(`/api/history?kind=phone&limit=20000&from=${from}&to=${to}`);
         if (!r.ok) return;
         const data = await r.json();
-        // 按 UTC+8 墙钟日分组，取每日最后一条非空 steps（当日累计口径）
-        const perDay = new Map();
-        for (const s of data.samples || []) {
-          if (s.steps == null) continue;
-          const day = new Date(s.ts + TZ8).toISOString().slice(0, 10);
-          perDay.set(day, s.steps); // samples 按 ts 协议升序，后写覆盖 = 当日末值
+        if (!Array.isArray(data.samples)) return;
+        // 接口按时间升序，只留每天最后一次有效上报。
+        const latest = new Map();
+        for (const sample of data.samples) {
+          if (Number.isFinite(sample.ts) && Number.isFinite(sample.steps) && sample.steps >= 0) {
+            latest.set(dayOf(sample.ts),sample);
+          }
         }
-        historySum = 0;
-        for (const v of perDay.values()) historySum += v;
+        history = [...latest.values()];
         recompute();
       } catch {
-        /* 历史拉不到：保持现状 */
+        // 网络异常时保留上一次成功同步的记录。
       }
     },
+    get progress() { return progress; },
     /** 当前阶段（调试/测试用） */
     get stage() {
       return stageKey;

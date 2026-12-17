@@ -109,7 +109,7 @@ function addContactShadows(get) {
   for (const [name, width, depth, base] of [
     [NAME.monitor, 0.49, 0.35, 0], [NAME.keyboard, 0.69, 0.24, -0.01],
     [NAME.mouse, 0.11, 0.16, -0.018], [NAME.clock, 0.27, 0.17, 0],
-    [NAME.plant, 0.24, 0.24, 0], [NAME.mug, 0.19, 0.19, 0],
+    [NAME.plant, 0.18, 0.18, 0], [NAME.mug, 0.19, 0.19, 0],
   ]) {
     const shadow = new THREE.Mesh(plane, material);
     shadow.scale.set(width, depth, 1);
@@ -151,12 +151,6 @@ export function styleStudy(room) {
   fill.name = 'study-bounce';
   room.add(fill);
   room.add(rug());
-  // 盆沿为封顶圆柱，土面需高于端盖才能看见种子周围的泥土。
-  const soil = get('plant-soil');
-  soil.position.y = 0.1105;
-  soil.scale.setScalar(0.9);
-  get(NAME.plantPot).material.color.setHex(0xcc896b);
-
   const coaster = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.058, 0.004, 40),
     clay(0xbc7654));
   coaster.position.y = 0.001;

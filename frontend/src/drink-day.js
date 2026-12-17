@@ -22,3 +22,9 @@ export function normalizeDrink(d) {
   const boundary = shiftedMidnight.getTime() - 8 * 3600e3;
   return last < boundary ? { count_today: 0, last_ts: d.last_ts } : d;
 }
+
+// 未同步时不推断余量。重复上报同一计数不会二次扣水。
+export function remainingWater(drink) {
+  const n = drink?.count_today;
+  return Number.isInteger(n) && n >= 0 ? Math.max(0, 1 - n / 4) : null;
+}

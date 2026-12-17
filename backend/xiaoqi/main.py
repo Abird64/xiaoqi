@@ -244,7 +244,8 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
         await ws.accept()
         await hub.add(ws)
         try:
-            await ws.send_json(hub.hello())          # 首帧全量快照（协议 3.1）
+            # 初次连接尚无喝水事件，跨日重连时缓存也可能仍是昨天的值。
+            await ws.send_json({**hub.hello(), "drink": drinks.snapshot()})
             while True:
                 await ws.receive_text()              # v0.1 前端不发消息，收到即忽略
         except WebSocketDisconnect:
@@ -259,7 +260,7 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
     async def get_state():
         spot = getattr(app.state, "spot", None)
         # drink（协议 v0.2 增 2）：当日喝水次数。快照合并由 hub 吃 state 事件，
-        # 这里直接展开一份保证 REST 首查即有（WS hello 走 hub.snapshot 已含）。
+        # 这里直接展开一份保证 REST 首查即有（WS hello 同样读取当前账本）。
         return {"v": 1, "type": "state", "ts": now_ms(), **hub.snapshot(),
                 "drink": drinks.snapshot(),
                 "sitting_today": sitting_today.snapshot(),

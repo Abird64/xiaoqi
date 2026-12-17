@@ -109,7 +109,7 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
         <button type="button" class="hud-card-btn" data-hud="drink-btn">记一杯</button>
         <button type="button" class="hud-card-btn hud-card-btn-ghost" data-hud="card-close">关闭</button>
       </div>
-      <p class="hud-card-note">记一杯 = 标记已喝水 · 杯中水位随次数升高（后端 60s 幂等）</p>
+      <p class="hud-card-note">每记一杯，水位下降 ¼。60 秒内重复点击只记一次。</p>
     </div>
 
     <button class="hud-restore" type="button" data-hud="restore" hidden>显示界面</button>

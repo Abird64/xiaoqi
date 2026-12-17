@@ -6,7 +6,7 @@
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { normalizeDrink } from '../src/drink-day.js';
+import { normalizeDrink, remainingWater } from '../src/drink-day.js';
 
 // pi 终验复核口径：任一时区算同一边界 —— UTC+8 的 2026-12-15 00:00
 // （= UTC 2026-12-14T16:00Z；pi 指正：这才是 UTC+8 零点，不是 08:00）
@@ -34,4 +34,13 @@ test('last_ts 非法/为 0 → 原样返回不清零', () => {
   assert.deepEqual(normalizeDrink({ count_today: 2, last_ts: 0 }), { count_today: 2, last_ts: 0 });
   assert.deepEqual(normalizeDrink({ count_today: 2, last_ts: 'abc' }), { count_today: 2, last_ts: 'abc' });
   assert.equal(normalizeDrink(null), null);
+});
+
+test('水杯按当日计数递减，重复上报不重复扣水，四杯后保持见底', () => {
+  assert.deepEqual([0,1,1,2,3,4,5].map(count_today=>remainingWater({count_today})),
+    [1,.75,.75,.5,.25,0,0]);
+  for (const d of [null,{}, {count_today:null},{count_today:-1}]) {
+    assert.equal(remainingWater(d),null);
+  }
+  assert.equal(remainingWater(normalizeDrink({count_today:5,last_ts:Date.now()-86400000})),1);
 });

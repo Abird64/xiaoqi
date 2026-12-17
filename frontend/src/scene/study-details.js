@@ -30,7 +30,7 @@ function stationery(desk) {
   for (let i=0;i<3;i++) box(pad,[.065-i*.01,.001,.003],0xb58950,0,.006,.02-i*.016);
 }
 
-function shelf(wall) {
+export function furnishShelf(wall) {
   // 实体墙局部 x 轴指向窗户，z 轴朝室内。
   const shelf = box(wall,[.69,.034,.19],0xb88961,2.32,.07,.096);
   const colors = [0x637f73,0xf5dcb3,0xbd7550,0x45616e,0xe7b354];
@@ -39,12 +39,19 @@ function shelf(wall) {
     const book = box(shelf,[.05,height,.135],color,-.31+i*.054,.017+height/2,0);
     box(book,[.034,.009,.002],0xffe9c5,0,height*.28,.068);
   });
-  const pot = place(shelf,new THREE.Mesh(new THREE.CylinderGeometry(.088,.063,.14,24),
-    clay(0xe3be96)),.19,.087,0);
+  const plant = place(shelf,new THREE.Group(),.19,.017,0);
+  plant.name = NAME.plant;
+  const pot = place(plant,new THREE.Mesh(new THREE.CylinderGeometry(.088,.063,.14,24),
+    clay(0xe3be96)),0,.07,0);
+  pot.name = NAME.plantPot;
+  place(plant,new THREE.Mesh(new THREE.CylinderGeometry(.078,.078,.004,24),
+    clay(0x71513d)),0,.141,0).name = 'plant-soil';
   const shape = new THREE.SphereGeometry(1,16,12);
   const greens = [clay(0x5b8866),clay(0x93ae67)];
   for (let i=0;i<9;i++) {
-    const leaf = place(pot,new THREE.Mesh(shape,greens[i%2]),0,.064,0);
+    const pivot = place(plant,new THREE.Group(),0,.14,0);
+    pivot.name = 'plant-leaf-'+i;
+    const leaf = place(pivot,new THREE.Mesh(shape,greens[i%2]),0,0,0);
     leaf.rotation.order = 'YXZ';
     leaf.rotation.y = i*2.4;
     leaf.rotation.x = .15+i*.16;
@@ -69,7 +76,6 @@ function curtain(frame) {
 
 export function furnishStudy(get) {
   stationery(get('desk-top-long'));
-  shelf(get(NAME.wallLeft));
   curtain(get(NAME.window));
 }
 
