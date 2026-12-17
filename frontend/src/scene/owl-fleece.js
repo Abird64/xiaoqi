@@ -27,7 +27,7 @@ function shadeFolds(geometry) {
       const cos = ((a+x-p.x)*n.x+(b+y-p.y)*n.y+(c+z-p.z)*n.z)/distance;
       amount += Math.max(0,cos-.22);
     }
-    const k = Math.max(.47,1-amount*.035);
+    const k = Math.max(.32,1-amount*.065);
     color.setXYZ(i,color.getX(i)*k,color.getY(i)*k,color.getZ(i)*k);
   }
 }

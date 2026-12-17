@@ -131,3 +131,18 @@ test('不同闭合程度下眼睑上沿和两个眼角均收进头壳', async ()
     }
   }
 });
+
+test('半闭眼时上眼缘收回，恢复睁眼后重新贴合眼窝', () => {
+  const owl = createOwl({reducedMotion:true});
+  for (const state of ['upright','slouch','upright']) {
+    owl.setState(state);
+    owl.update(3);
+    for (const side of [-1,1]) {
+      const eye = owl.group.getObjectByName('eye'+side);
+      const lash = eye.getObjectByName('open-lash');
+      assert.equal(lash.visible,state === 'upright');
+      assert.equal(eye.getObjectByName('upper-lid').visible,state === 'slouch');
+      if (lash.visible) assert.ok(Math.abs(lash.position.z)<1e-6);
+    }
+  }
+});

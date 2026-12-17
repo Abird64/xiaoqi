@@ -4,7 +4,7 @@ import { cornea, eyeX, eyeY, eyeWidth, eyeHeight, knitRow, plume, skull, crownHe
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-const brown = 0xaa6949, cinnamon = 0xbd7951, cream = 0xffe3c0, gold = 0xffb441;
+const brown = 0xb56c43, cinnamon = 0xbd7951, cream = 0xffe6cd, gold = 0xffb441;
 
 const sides = [-1, 1];
 
@@ -74,7 +74,7 @@ function fleece() {
   map.needsUpdate = true;
   return new T.MeshPhysicalMaterial({
     vertexColors:true, roughness:1, map, bumpMap:map, bumpScale:.004,
-    sheen:.48, sheenColor:0xffdcc0, sheenRoughness:.85,
+    sheen:.32, sheenColor:0xffdcc0, sheenRoughness:.85,
   });
 }
 
@@ -127,7 +127,7 @@ function buildHead(head, fabric) {
       const c = espresso.clone().lerp(amber,T.MathUtils.smoothstep(r,.72,.89));
       // 朝上的角膜映出一层柔和窗光。
       const reflection = T.MathUtils.smoothstep(y,.06,.45) * Math.max(0,1-x*x);
-      c.addScalar(.026*reflection);
+      c.addScalar(.052*reflection);
       c.multiplyScalar(1-.81*T.MathUtils.smoothstep(y,-.25,.8));
       c.lerp(espresso,T.MathUtils.smoothstep(y,.3,.45)*T.MathUtils.smoothstep(Math.hypot(x,y+.1),.93,1.02));
       pigments.push(c.r,c.g,c.b);
@@ -136,6 +136,19 @@ function buildHead(head, fabric) {
     lens.computeVertexNormals();
     iris.add(lens,0xffffff,0,0,0);
     iris.finish().castShadow = false;
+    // 上眼缘沿眼窝弧度收进两侧，闭眼时随虹膜隐藏。
+    const rim = [];
+    for (let j=0;j<=24;j++) {
+      const a = .07+j/24*2.76;
+      const x = s*eyeWidth*Math.cos(a), y = eyeHeight*Math.sin(a);
+      const z = faceDepth(s*eyeX+x,eyeY+y)+.016-.006*(1-T.MathUtils.smoothstep(Math.min(j,24-j),0,3));
+      rim.push([x,y,z]);
+    }
+    const edge = plush(eye,glass);
+    edge.add(cord(rim,.0036,36),0x502f20,0,0,0);
+    const lash = edge.finish();
+    lash.name = "open-lash";
+    lash.castShadow = false;
     const glints = plush(eye,shine);
     for (const [gx,gy,radius] of [[-s*.015,.023,.0095],[.018,-.012,.0018]]) {
       const spot = new T.CircleGeometry(radius,20);
@@ -159,7 +172,7 @@ function buildHead(head, fabric) {
       line.oval(0x45271e,x,y,z,.0048,.0048,.0048,0,0,0,8);
     }
     line.finish().castShadow = false;
-    eyes.push({eye,lid,lower:makeUpperLid(eye,fabric,s)});
+    eyes.push({eye,lid,lash,lower:makeUpperLid(eye,fabric,s)});
   }
   for (let i=-10;i<6;i++) {
     const y = i*.014;
@@ -171,6 +184,7 @@ function buildHead(head, fabric) {
   // 眼窝和角膜的间距小于绒长，眼缘向外渐变修短。
   const face = finish(30000,({x,y,z})=>{
     if (z < .15) return 1;
+    if (z > .262 && Math.abs(x)<.038 && y<.01) return 0;
     const r = Math.hypot((Math.abs(x)-eyeX)/eyeWidth,(y-eyeY)/eyeHeight);
     return T.MathUtils.smoothstep(r,1.1,1.36);
   });
@@ -352,9 +366,11 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
     const blink = 1-T.MathUtils.smoothstep(Math.abs(time%4.7-3.6),.03,.14);
     const closed = Math.max(blink,stretch,pose.sip);
     face.morphTargetInfluences[0] = closed >= .65 ? 1 : 0;
-    for (const {eye,lid,lower} of eyes) {
+    for (const {eye,lid,lash,lower} of eyes) {
       eye.visible = closed < .65;
       lower(pose.rest,closed);
+      lash.position.z = -.014*T.MathUtils.smoothstep(Math.max(pose.rest*.51,closed),0,.12);
+      lash.visible = lash.position.z > -.014;
       lid.visible = !eye.visible;
       lid.scale.y = pose.sip > .5 ? -1 : 1;
     }
