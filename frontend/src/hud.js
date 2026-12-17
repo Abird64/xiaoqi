@@ -67,6 +67,7 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
       <div class="hud-check" data-hud="check" data-tone="idle">
         <span class="hud-check-label">坐姿抽检</span>
         <span class="hud-check-value" data-hud="check-value">等待首次抽检</span>
+        <progress class="hud-confidence" hidden aria-label="抽检置信度" max="1"></progress>
       </div>
       <div class="hud-partner" data-hud="partner">
         <span class="hud-dot is-idle" data-hud="dot"></span>
@@ -115,6 +116,7 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
   `;
   document.body.appendChild(root);
 
+  const confidenceEl = root.querySelector('.hud-confidence');
   const connectionEl = root.querySelector('[data-hud="connection"]');
   const toolbarEl = root.querySelector('[data-hud="toolbar"]');
   const stepsEl = root.querySelector('[data-hud="steps"]');
@@ -291,6 +293,7 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
       const r = (msg && (msg.sitting || msg)) || {};
       const ts = Number(r.ts ?? msg?.ts);
       if (r.ok === false || !r.state) {
+        confidenceEl.hidden = true;
         checkEl.dataset.tone = 'idle';
         checkValueEl.textContent = r.error ? '抽检失败' : '等待首次抽检';
         checkEl.title = r.error || '';
@@ -298,6 +301,8 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
       }
       const s = STATE_MAP[r.state];
       const conf = Number(r.confidence);
+      confidenceEl.hidden = !Number.isFinite(conf) || conf <= 0 || conf > 1;
+      if (!confidenceEl.hidden) confidenceEl.value = conf;
       const pct = Number.isFinite(conf) && conf > 0 ? `${Math.round(conf * 100)}%` : '—';
       // 用抓拍时刻，不用「现在」：最新一条可能是几分钟前的，界面不能骗人
       const hms = Number.isFinite(ts) ? new Date(ts).toTimeString().slice(0, 8) : '--:--:--';
