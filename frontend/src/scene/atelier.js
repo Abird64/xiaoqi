@@ -1,5 +1,6 @@
+import { furnishStudy, cityMotion } from './study-details.js';
 import * as THREE from 'three';
-import { clay, NAME } from './materials.js';
+import { clay, NAME, roundedBox } from './materials.js';
 
 // 保持原有家具、拾取对象和昼夜控制器，只在装配时处理材质。
 function canvasTexture(width, height, draw) {
@@ -11,6 +12,34 @@ function canvasTexture(width, height, draw) {
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 4;
   return map;
+}
+
+function landscape(wall) {
+  const print = canvasTexture(384, 480, ctx => {
+    ctx.fillStyle = '#fff4da';
+    ctx.fillRect(0,0,384,480);
+    ctx.beginPath();
+    ctx.roundRect(30,30,324,420,[162,162,0,0]);
+    ctx.clip();
+    ctx.fillStyle = '#efdfbc';
+    ctx.fillRect(0,0,384,480);
+    ctx.fillStyle = '#dc8152';
+    ctx.beginPath();
+    ctx.arc(235,171,53,0,Math.PI*2);
+    ctx.fill();
+    for (const [x,y,color] of [[30,461,'#acb09a'],[335,510,'#779487'],[90,607,'#385e5b']]) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(x,y,255,0,Math.PI*2);
+      ctx.fill();
+    }
+  });
+  const frame = roundedBox(.42,.52,.036,.009,clay(0xab7249));
+  frame.position.set(1.02,.29,.022);
+  const paper = new THREE.Mesh(new THREE.PlaneGeometry(.386,.486),clay(0xffffff,{map:print}));
+  paper.position.z = .019;
+  frame.add(paper);
+  wall.add(frame);
 }
 
 function oak() {
@@ -94,6 +123,8 @@ function addContactShadows(get) {
 export function styleStudy(room) {
   const get = (name) => room.getObjectByName(name);
   addContactShadows(get);
+  furnishStudy(get);
+  landscape(get(NAME.wallLeft));
   for (const frame of get(NAME.window).children) {
     if (frame.name.startsWith(NAME.windowFrame)) frame.castShadow = true;
   }
@@ -158,4 +189,5 @@ export function styleStudy(room) {
     }
     texture.needsUpdate = true;
   }
+  return cityMotion(get('window-city'));
 }

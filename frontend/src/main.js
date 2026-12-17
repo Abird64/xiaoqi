@@ -75,8 +75,8 @@ const viewer = createViewer(canvas, {
 // ---- 房间 ----
 const study = params.has('art') ? params.get('art') === '1' : params.get('studio') !== '1';
 const room = createRoom({ grid: study ? params.get('grid') === '1' : params.get('grid') !== '0' });
+const animateCity = study ? styleStudy(room) : null;
 if (study) {
-  styleStudy(room);
   document.body.classList.add('study');
 }
 scene.add(room);
@@ -557,6 +557,7 @@ renderer.setAnimationLoop((timestamp) => {
   partner.update(dt);
   viewer.update();
   daylight.apply(currentDayMinutes());
+  animateCity?.(timestamp / 1000);
   hideFacingWalls();
   if (clockGroup) {
     const remain = clockShakeUntil - performance.now();
