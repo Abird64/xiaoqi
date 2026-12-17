@@ -23,6 +23,10 @@ CREATE TABLE IF NOT EXISTS events (
   payload   TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
+CREATE TABLE IF NOT EXISTS preferences (
+  name TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS steps (
   day   TEXT PRIMARY KEY,
   steps INTEGER NOT NULL,
@@ -40,6 +44,19 @@ class Store:
         with self._lock:
             self._conn.executescript(SCHEMA)
             self._conn.commit()
+
+    def read_preferences(self) -> dict:
+        with self._lock:
+            rows = self._conn.execute("SELECT name,value FROM preferences").fetchall()
+        return {name: json.loads(value) for name, value in rows}
+
+    def save_preferences(self, changes: dict) -> None:
+        with self._lock, self._conn:
+            self._conn.executemany(
+                "INSERT INTO preferences(name,value) VALUES(?,?) "
+                "ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+                [(key, json.dumps(value)) for key, value in changes.items()],
+            )
 
     def write_event(self, event: dict) -> None:
         # reminder / drink 的 state 事件不是姿态样本（pose_state=null），落进

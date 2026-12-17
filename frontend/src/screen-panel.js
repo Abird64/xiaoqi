@@ -284,30 +284,31 @@ export function createScreenPanel({ onClose, getPlantProgress } = {}) {
         <tr><td>摄像头</td><td><label><input type="checkbox" data-set="camera_enabled" ${s.camera_enabled ? 'checked' : ''}> 启用（改动需重启后端生效）</label></td></tr>
       </table>
       <button type="button" class="sp-btn" data-save-settings>保存设置</button>
-      <p class="sp-note" data-settings-note>提醒设置仅在本次运行期间有效。静默时段内保留画面提示，关闭声音。</p>
+      <p class="sp-note" data-settings-note>偏好保存在本机，重启后保留。静默时段仍显示画面提示。</p>
     `;
     bodyEl.querySelector('[data-save-settings]').addEventListener('click', async (e) => {
       const note = bodyEl.querySelector('[data-settings-note]');
-      const num = (sel, fallback) => {
-        const v = Number(bodyEl.querySelector(sel).value);
-        return Number.isFinite(v) ? v : fallback;
-      };
-      const qhOff = bodyEl.querySelector('[data-qh="off"]').checked;
-      const payload = {
-        drink_interval_min: num('[data-set="drink_interval_min"]', 60),
-        standup_interval_min: num('[data-set="standup_interval_min"]', 45),
-        posture_debounce_sec: num('[data-set="posture_debounce_sec"]', 3),
-        standup_reset_sec: num('[data-set="standup_reset_sec"]', 60),
-        camera_enabled: bodyEl.querySelector('[data-set="camera_enabled"]').checked,
-      };
-      if (!qhOff) {
-        payload.quiet_hours = {
-          from: bodyEl.querySelector('[data-qh="from"]').value || '22:00',
-          to: bodyEl.querySelector('[data-qh="to"]').value || '07:00',
-        };
-      } else {
-        payload.quiet_hours = null;
+      const button = e.currentTarget;
+      const payload = {};
+      for (const input of bodyEl.querySelectorAll('[data-set]')) {
+        const key = input.dataset.set;
+        input.required = input.type === 'number';
+        if (!input.reportValidity()) return;
+        const value = input.type === 'checkbox' ? input.checked : input.valueAsNumber;
+        if (value !== s[key]) payload[key] = value;
       }
+      const quiet = !bodyEl.querySelector('[data-qh="off"]').checked;
+      const hours = quiet ? {} : null;
+      for (const input of bodyEl.querySelectorAll('input[type="time"]')) {
+        input.required = quiet;
+        if (!input.reportValidity()) return;
+        if (quiet) hours[input.dataset.qh] = input.value;
+      }
+      if (hours?.from !== s.quiet_hours?.from || hours?.to !== s.quiet_hours?.to) {
+        payload.quiet_hours = hours;
+      }
+      button.disabled = true;
+      note.textContent = '正在保存…';
       try {
         const r = await fetch('/api/settings', {
           method: 'POST',
@@ -318,10 +319,14 @@ export function createScreenPanel({ onClose, getPlantProgress } = {}) {
           note.textContent = `保存失败：${r.error}${r.field ? `（字段 ${r.field}）` : ''}`;
           return;
         }
-        note.textContent = `已保存：${r.applied.join('、')} 生效`
-          + (r.pending_restart ? '；摄像头项需重启后端' : '');
+        Object.assign(s,payload);
+        note.textContent = r.pending_restart
+          ? '已保存到本机。重启后端后，摄像头设置才会生效。'
+          : '已保存到本机，重启后保留。';
       } catch (err) {
         note.textContent = `保存失败：${err.message}`;
+      } finally {
+        button.disabled = false;
       }
     });
   }
