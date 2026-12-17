@@ -58,3 +58,19 @@ test('猫头鹰的眼睛保留虹膜渐变，远景只剔除短绒', () => {
   assert.ok(near > mid && mid > far);
   assert.equal(count(1),near);
 });
+
+test('圆顶从眼线向上收拢，前脸和后脑共用头壳截面', async () => {
+  const { skull, faceDepth } = await import('../src/scene/owl-shapes.js');
+  const head = skull();
+  head.computeBoundingBox();
+  const {min,max} = head.boundingBox;
+  assert.ok((max.y-min.y)/(max.x-min.x) > .79);
+  assert.ok(max.y > .24);
+  const p = head.attributes.position;
+  for (let i=0;i<p.count;i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const error = Math.min(...[-1,1].map(side=>Math.abs(faceDepth(x,y,side)-z)));
+    assert.ok(error < .0002);
+  }
+  head.dispose();
+});

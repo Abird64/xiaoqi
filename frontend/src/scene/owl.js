@@ -1,5 +1,5 @@
 import { pile } from './owl-fleece.js';
-import { stuffed, cord, mask, maskPoint, faceDepth, beak } from './owl-shapes.js';
+import { skull, crownHeight, stuffed, cord, mask, maskPoint, faceDepth, beak } from './owl-shapes.js';
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -70,7 +70,7 @@ function fleece() {
 
 function buildHead(head, fabric) {
   const {oval,add,finish} = plush(head,fabric);
-  add(stuffed(.285,.192,.246,.14,.85,80),brown,0,0,0);
+  add(skull(),brown,0,0,0);
   add(mask(),cream,0,0,0);
   const eyes = [];
   const glass = new T.MeshStandardMaterial({vertexColors:true, roughness:.32});
@@ -79,8 +79,8 @@ function buildHead(head, fabric) {
     // 冠部拼缝，针脚沿前后两片绒布的交界排列。
     for (let i=0;i<20;i++) {
       const a = .33+i*.063;
-      const y = .192*Math.sin(a)**.85;
-      oval(0xe7b080,0,y,s*faceDepth(0,y),.0016,.005,.0017,0,-s*a,0,8);
+      const y = crownHeight*Math.sin(a);
+      oval(0xf2c097,0,y,faceDepth(0,y,s)+s*.0008,.0016,.005,.0017,0,-s*a,0,8);
     }
     for (let i=0;i<33;i++) {
       const p = maskPoint(s*(i+.15)/33,.997);
@@ -88,29 +88,35 @@ function buildHead(head, fabric) {
       add(cord([p.toArray(),q.toArray()],.0014,2),0xf6c89c,0,0,0);
     }
     for (let i=0;i<3;i++) {
-      add(stuffed(.023,.063-i*.006,.032,.23,.91,20),
-        i===1 ? cinnamon : brown,s*(.146+i*.022),.206-i*.013,-.022+i*.017,
-        -.16,0,-s*(.32+i*.4));
-      const x = s*(.15+i*.015), y = -.084+i*.006;
+      add(stuffed(.026,.069-i*.006,.035,.15,.91,20),
+        i===1 ? cinnamon : brown,s*(.135+i*.02),.247-i*.012,-.042+i*.017,
+        -.16,0,-s*(.29+i*.32));
+      const x = s*(.15+i*.015), y = -.068+i*.006;
       oval(0xf19870,x,y,faceDepth(x,y)+.021,.0038,.011,.004,-s*.65,0,s*.5);
     }
-    for (let i=0;i<5;i++) {
-      const a = -.67+i*.29;
-      add(stuffed(.033,.07,.052,-.15,.9,20),i%2 ? 0xaf6948 : 0xb9714a,
-        s*.27*Math.cos(a),-.047-.011*Math.cos(a*3),.24*Math.sin(a),-.27,0,s*.44);
+    // 颊羽的长轴沿头部切线向后下方延伸，根部藏在头壳内。
+    for (let i=0; i<5; i++) {
+      const a = .54-i*.295;
+      const feather = stuffed(.028,.073,.044,.19,.91,24);
+      feather.rotateX(.68).rotateZ(s*.22).rotateY(-s*a);
+      add(feather,i%2 ? 0xae6d49 : 0xb77550,
+        s*.259*Math.cos(a),-.043-.019*Math.cos(a*2),.235*Math.sin(a));
     }
-    const eye = joint(head,'eye'+s,s*.111,-.017,.246);
-    eye.rotation.y = s*.31;
+    const eye = joint(head,'eye'+s,s*.111,-.001,.237);
+    eye.rotation.y = s*.38;
     const iris = plush(eye,glass);
     // 虹膜、瞳孔与上眼睑共用球面，侧看不会产生悬空的黑线。
     const lens = new T.SphereGeometry(1,56,40);
     const xyz = lens.attributes.position;
     const pigments = [];
-    const amber = new T.Color(0xc58544), espresso = new T.Color(0x3c241b);
+    const amber = new T.Color(0xcd8b48), espresso = new T.Color(0x45291f);
     for (let i=0; i<xyz.count; i++) {
       const x = xyz.getX(i), y = xyz.getY(i);
-      const r = Math.hypot(x+.04*s,y-.09);
-      const c = espresso.clone().lerp(amber,T.MathUtils.smoothstep(r,.73,.82));
+      const r = Math.hypot(x+.07*s,y-.058);
+      const c = espresso.clone().lerp(amber,T.MathUtils.smoothstep(r,.78,.83));
+      // 朝上的角膜映出一层柔和窗光。
+      const reflection = T.MathUtils.smoothstep(y,.06,.45) * Math.max(0,1-x*x);
+      c.addScalar(.026*reflection);
       c.multiplyScalar(1-.81*T.MathUtils.smoothstep(y,-.25,.8));
       if (y>.33 && Math.hypot(x,y+.1)>.99) c.setHex(0x41241b);
       pigments.push(c.r,c.g,c.b);
@@ -119,11 +125,11 @@ function buildHead(head, fabric) {
     iris.add(lens.scale(.053,.054,.028),0xffffff,0,0,0);
     iris.finish().castShadow = false;
     const glints = plush(eye,shine);
-    glints.oval(0xfff2df,-.014,.026,.024,.009,.009,.003);
+    glints.oval(0xfff2df,-s*.015,.024,.024,.008,.008,.003);
     glints.oval(0xf7e0bf,.018,-.012,.026,.0028,.0028,.002);
     glints.finish().castShadow = false;
-    const lid = joint(head,'lid'+s,s*.111,-.017,.259);
-    lid.rotation.y = s*.31;
+    const lid = joint(head,'lid'+s,s*.111,-.001,.253);
+    lid.rotation.y = s*.38;
     const line = plush(lid,glass);
     const arc = [[-.044,0,-.004],[-.022,.014,.001],[0,.018,.004],
       [.022,.014,.001],[.044,0,-.004]];
@@ -134,12 +140,12 @@ function buildHead(head, fabric) {
     line.finish().castShadow = false;
     eyes.push({eye,lid});
   }
-  for (let i=-10;i<5;i++) {
+  for (let i=-10;i<6;i++) {
     const y = i*.014;
-    add(cord([[0,y,-faceDepth(0,y)],[0,y+.008,-faceDepth(0,y+.008)]],.0016,2),
+    add(cord([[0,y,faceDepth(0,y,-1)],[0,y+.008,faceDepth(0,y+.008,-1)]],.0016,2),
       0xe7b080,0,0,0);
   }
-  add(beak(),gold,0,-.044,.27);
+  add(beak(),gold,0,-.029,.268);
   finish(30000);
   return eyes;
 }
