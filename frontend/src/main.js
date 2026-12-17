@@ -103,6 +103,7 @@ if (calendarGroup) calendarGroup.add(calendarFace.mesh);
 // 历史走 GET /api/history（UTC+8 墙钟分日）；没有步数时保留装饰叶片。
 const plantGrowth = createPlantGrowth(room.getObjectByName(NAME.plant), {
   onStageChange(label, total) {
+    partner.celebrate?.();
     hud.showToast(`盆栽成长 → ${label}（近 7 天累计 ${total.toLocaleString()} 步）`);
     setTimeout(() => pulse('plant'), 300);
   },
@@ -159,11 +160,11 @@ function connectedForDisplay() {
 }
 
 /** phone 快照 → 三态文案；同一次刷新里 HUD 卡片与挂历卡面用同一份判定 */
-function renderPhone() {
+function renderPhone(notify=false) {
   const view = describePhone(phone, { now: Date.now(), connected: connectedForDisplay() });
   hud.setSteps(view);
   calendarFace.update(view);
-  plantGrowth.updateFromSteps(view.steps, view.updatedTs); // 盆栽只绑步数（一物一职责）
+  plantGrowth.updateFromSteps(view.steps, view.updatedTs, notify); // 盆栽只绑步数（一物一职责）
   return view;
 }
 
@@ -195,7 +196,7 @@ function applyState(msg) {
   if (msg.phone) phone = msg.phone; // 增量帧只带变化字段
   if (msg.drink) drink = msg.drink; // 增 2：POST 后服务端广播的当日次数
   applyPose(msg.pose);
-  renderPhone();
+  renderPhone(Boolean(msg.phone));
   renderCalendarDrink();
 }
 

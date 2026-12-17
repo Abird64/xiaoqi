@@ -211,3 +211,21 @@ test('小栖从伏案转到喝水时液面保持水平，手中杯与桌杯独�
     }
   }
 });
+
+test('庆祝表情短暂出现，计时结束或开始喝水时恢复',()=>{
+  const owl = createOwl();
+  const jaw = owl.group.getObjectByName('lower-beak');
+  const spark = owl.group.getObjectByName('eye-sparkle');
+  assert.ok(!jaw.visible && !spark.visible);
+  owl.celebrate();
+  owl.update(.6);
+  assert.ok(jaw.visible && spark.visible);
+  assert.equal(owl.getState(),'upright');
+  owl.update(1.3);
+  assert.ok(!jaw.visible && !spark.visible);
+  owl.celebrate();
+  owl.update(.5);
+  owl.setState('drinking');
+  owl.update(.1);
+  assert.ok(!jaw.visible && !spark.visible);
+});

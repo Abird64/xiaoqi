@@ -198,6 +198,7 @@ test/                steps / live 的 node 逻辑测试（不依赖浏览器）
 
 - `?view=chair&live=0` 查看伙伴特写，数字键 1–6 切换姿态。
 - [三视图校样](./owl-preview.html) 使用同一份实时模型，并排显示正面、侧面和背面。
+- [盆栽升级表情](./owl-preview.html?angle=15&joy) 预览星芒和张嘴动作。实时同步使盆栽升级时触发，首次载入、历史刷新和阶段回落保持安静。
 - `?character=monster` 在同一工作角对照旧角色。`?art=0` 同时恢复旧房间样式。
 - Studio 预览猫头鹰使用 `?studio=1&art=1`。保留原布局的伙伴锚点、旋转和缩放。
 

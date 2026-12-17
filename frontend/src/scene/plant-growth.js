@@ -75,9 +75,9 @@ export function createPlantGrowth(plantGroup, { onStageChange } = {}) {
     return s;
   }
 
-  function applyStage(stage, total) {
+  function applyStage(stage, total, notify) {
     if (stage.key === stageKey) return;
-    const first = stageKey === null;
+    const previous = STAGES.find(s=>s.key === stageKey);
     stageKey = stage.key;
 
     const n = LEAF_COUNT[stage.key];
@@ -89,12 +89,12 @@ export function createPlantGrowth(plantGroup, { onStageChange } = {}) {
     seed.visible = stage.key === 'seed';
     flowers.forEach((f) => { f.visible = stage.key === 'bloom'; });
 
-    if (!first && typeof onStageChange === 'function') {
+    if (notify && previous && stage.min > previous.min && typeof onStageChange === 'function') {
       onStageChange(stage.label, total);
     }
   }
 
-  function recompute() {
+  function recompute(notify=false) {
     const today = dayOf(Date.now());
     const days = new Map();
     for (const sample of [...history,live]) {
@@ -116,15 +116,15 @@ export function createPlantGrowth(plantGroup, { onStageChange } = {}) {
     const stage = stageFor(total);
     const next = STAGES.find(s=>s.min>total);
     progress = {label:stage.label,total,next:next?.label,remaining:next ? next.min-total : 0};
-    applyStage(stage,total);
+    applyStage(stage,total,notify);
   }
 
   return {
-    updateFromSteps(steps,ts) {
+    updateFromSteps(steps,ts,notify=false) {
       if (Number.isFinite(steps) && Number.isFinite(ts) && (!live || ts >= live.ts)) {
         live = {steps,ts};
       }
-      recompute();
+      recompute(notify);
     },
     async refreshFromHistory() {
       const to = Date.now();

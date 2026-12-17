@@ -36,3 +36,20 @@ test('书架盆栽按东八区最近七天生长，实时步数和当日历史�
   assert.equal(visible(),9);
   assert.ok(plant.getObjectByName('plant-flower-0').visible);
 });
+
+test('只在实时同步提升盆栽阶段时庆祝，初次载入、回落、同级更新均静默',()=>{
+  const wall = new Group();
+  furnishShelf(wall);
+  const changes = [];
+  const growth = createPlantGrowth(wall.getObjectByName('plant'),{
+    onStageChange:(stage,total)=>changes.push([stage,total]),
+  });
+  const now = Date.now();
+  growth.updateFromSteps(1000,now-5,true);
+  growth.updateFromSteps(2300,now-4);
+  growth.updateFromSteps(2500,now-3,true);
+  growth.updateFromSteps(12000,now-2,true);
+  growth.updateFromSteps(12000,now-2,true);
+  growth.updateFromSteps(2000,now-1,true);
+  assert.deepEqual(changes,[['小苗',12000]]);
+});

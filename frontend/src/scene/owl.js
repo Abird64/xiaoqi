@@ -161,7 +161,24 @@ function buildHead(head, fabric) {
       }
       glints.add(spot,0xfff2df,0,0,0);
     }
-    glints.finish().castShadow = false;
+    const reflection = glints.finish();
+    reflection.castShadow = false;
+    // 星芒与圆形高光共用角膜曲面，斜看时也贴在瞳孔上。
+    const sparks = plush(eye,shine);
+    for (const [cx,cy,r] of [[-.005*s,.005,.025],[.023*s,-.013,.009]]) {
+      const star = new T.CircleGeometry(r,8);
+      const pos = star.attributes.position;
+      for (let i=0;i<pos.count;i++) {
+        const k = i%2 ? 1 : .36;
+        const x = cx+k*pos.getX(i), y = cy+k*pos.getY(i);
+        const z = Math.sqrt(1-(x/eyeWidth)**2-(y/eyeHeight)**2);
+        pos.setXYZ(i,x,y,cornea(s*eyeX+x,eyeY+y,z)+.001);
+      }
+      sparks.add(star,0xffdb8b,0,0,0);
+    }
+    const sparkle = sparks.finish();
+    sparkle.name = 'eye-sparkle';
+    sparkle.castShadow = false;
     const lid = joint(head,'lid'+s,s*eyeX,eyeY,0);
     const line = plush(lid,glass);
     const arc = [-1,-.5,0,.5,1].map(t=>{
@@ -173,7 +190,7 @@ function buildHead(head, fabric) {
       line.oval(0x45271e,x,y,z,.0048,.0048,.0048,0,0,0,8);
     }
     line.finish().castShadow = false;
-    eyes.push({eye,lid,lash,lower:makeUpperLid(eye,fabric,s)});
+    eyes.push({eye,lid,lash,reflection,sparkle,lower:makeUpperLid(eye,fabric,s)});
   }
   for (let i=-10;i<6;i++) {
     const y = i*.014;
@@ -200,7 +217,13 @@ function buildHead(head, fabric) {
   face.geometry.morphAttributes.position = [delta];
   face.geometry.morphTargetsRelative = true;
   face.updateMorphTargets();
-  return {eyes,face};
+  const jaw = joint(head,'lower-beak',0,-.045,.279);
+  const mouth = plush(jaw,fabric);
+  mouth.oval(gold,0,-.015,-.008,.028,.033,.022);
+  mouth.oval(0x713528,0,-.012,.009,.023,.026,.01);
+  mouth.oval(0xff9572,0,-.027,.016,.015,.008,.004);
+  mouth.finish();
+  return {eyes,face,jaw};
 }
 
 function buildBody(body,fabric) {
@@ -324,7 +347,7 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
   const body = joint(group,'owl-body',0,.2,0);
   const head = joint(body,'owl-head',0,.508,0);
   buildBody(body,fabric);
-  const {eyes,face} = buildHead(head,fabric);
+  const {eyes,face,jaw} = buildHead(head,fabric);
   const wings = sides.map(s=>buildWing(body,s,fabric));
   const cup = joint(body,'owl-cup',0,.31,.355);
   const sipTilt = -.28;
@@ -349,6 +372,10 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
   // 桌杯位于伙伴局部左前方。先转头，再伸翼，整个手势独立于协议姿态。
   const pointDuration = 2.45;
   let cueStart = -Infinity, stretchStart = -Infinity;
+  let joyStart = -Infinity;
+  function celebrate() {
+    if (!reducedMotion && state !== 'away' && state !== 'drinking') joyStart = time;
+  }
   function remind(kind) {
     if (reducedMotion || state === 'away' || state === 'drinking') return;
     // 同时到达时先指杯再伸展，不让两个动作争用左翼。
@@ -384,11 +411,19 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
       .055*Math.sin(time*1.1)+.15*glance+.095*pose.rest);
     head.rotation.y = T.MathUtils.lerp(head.rotation.y,-1.17,look);
     head.rotation.x = T.MathUtils.lerp(head.rotation.x,.39-pose.lean,look);
+    const joyAge = time-joyStart;
+    const joy = T.MathUtils.smoothstep(joyAge,0,.24)*(1-T.MathUtils.smoothstep(joyAge,1.35,1.8))*(1-look);
+    head.rotation.x -= .12*joy;
+    head.rotation.z += .09*joy;
     const blink = 1-T.MathUtils.smoothstep(Math.abs(time%4.7-3.6),.03,.14);
     const closed = Math.max(blink,stretch,pose.sip);
+    jaw.scale.y = Math.max(.05,joy);
+    jaw.visible = joy > .05;
     face.morphTargetInfluences[0] = closed >= .65 ? 1 : 0;
-    for (const {eye,lid,lash,lower} of eyes) {
+    for (const {eye,lid,lash,reflection,sparkle,lower} of eyes) {
       eye.visible = closed < .65;
+      sparkle.visible = joy>.3 && closed<.1 && pose.rest<.2;
+      reflection.visible = !sparkle.visible;
       lower(pose.rest,closed);
       lash.position.z = -.014*T.MathUtils.smoothstep(Math.max(pose.rest*.51,closed),0,.12);
       lash.visible = lash.position.z > -.014;
@@ -427,9 +462,9 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
 
   }
   update(0);
-  return {group,update,setDetail,remind,getState:()=>state,getPose:()=>({...pose}),setState(next) {
+  return {group,update,setDetail,remind,celebrate,getState:()=>state,getPose:()=>({...pose}),setState(next) {
     if (!Object.hasOwn(poses,next)) return false;
-    if (next === 'away' || next === 'drinking') cueStart = stretchStart = -Infinity;
+    if (next === 'away' || next === 'drinking') cueStart = stretchStart = joyStart = -Infinity;
     state = next;
     return true;
   }};

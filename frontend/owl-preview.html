@@ -32,13 +32,15 @@ ctx.fillRect(0,0,128,128);
 const shadow = new T.Mesh(new T.PlaneGeometry(.76,.064),
   new T.MeshBasicMaterial({map:new T.CanvasTexture(canvas),transparent:true,depthWrite:false}));
 scene.add(shadow);
-const owl = createOwl({height:1,reducedMotion:true});
-scene.add(owl.group);
 const params = new URLSearchParams(location.search);
+const joy = params.has("joy");
+const owl = createOwl({height:1,reducedMotion:!joy});
+scene.add(owl.group);
 const detail = params.has('angle');
 const angle = Number(params.get('angle')) || 0;
 owl.setState(params.get('state') || 'unknown');
 owl.update(4);
+if (joy) { owl.celebrate(); owl.update(.6); }
 shadow.visible = !detail;
 const head = owl.group.getObjectByName('owl-head');
 const body = head.parent;
