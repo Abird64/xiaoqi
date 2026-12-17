@@ -21,6 +21,14 @@ from ..vision.pose_lw import (L_EAR, L_EYE, L_HIP, L_SHO, NECK, NOSE, NUM_KPTS,
 
 # 判断"人是否出画"时看的头部关键点：贴在画面边缘说明头被裁掉了，角度不可信
 HEAD_KEYS = (NOSE, NECK, R_EAR, L_EAR)
+# 坐姿分类模型要求的关键点：训练数据中没有头部出画的样本，
+# 抽检时若鼻子或双眼缺失，直接拦截，不送进模型（返回 unknown）。
+FACE_KEYS = (NOSE, R_EYE, L_EYE)
+
+
+def has_face_keypoints(pts: dict) -> bool:
+    """必须识别到鼻子 + 双眼，才允许用坐姿模型判定。"""
+    return all(k in pts for k in FACE_KEYS)
 
 
 def _mid(pts: dict, a: int, b: int) -> tuple[float, float] | None:
@@ -142,6 +150,11 @@ REASON_TEXT: dict[str, str] = {
     "no_person_away": "连续两轮都没检测到人，判定为离开",
     "edge_clipped": "头部出画，角度不可信",
     "no_head_angle": "缺少算头部角度所需的点",
+    # 2026-12-16 接入坐姿分类模型后的 reason（旧阈值 classify 仍保留兼容）
+    "missing_face_kpts": "未识别到鼻子或双眼，无法判定坐姿",
+    "model_normal": "坐姿模型判定为正常",
+    "model_abnormal": "坐姿模型判定为异常",
+    "classifier_unavailable": "坐姿分类模型不可用",
 }
 
 
@@ -161,4 +174,5 @@ def reason_text(reason: str) -> str:
     return reason
 
 
-__all__ = ["compute_metrics", "classify", "is_edge_clipped", "reason_text"]
+__all__ = ["compute_metrics", "classify", "is_edge_clipped", "reason_text",
+           "has_face_keypoints", "FACE_KEYS"]

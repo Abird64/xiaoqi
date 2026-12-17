@@ -50,6 +50,9 @@ class Config:
     sitting_torso_lean_deg: float = 20.0
     sitting_min_visible_kpts: int = 4
     sitting_margin_ratio: float = 0.03      # 距画面边缘小于此比例视为人出画
+    # ---- 坐姿判定模型（2026-12-16 接入：67 维特征 MLP，5 种子集成）----
+    sitting_posture_model: str = "models/posture_model.pt"   # 相对 backend/
+    sitting_posture_threshold: float | None = None            # None = 用 checkpoint 自带阈值
     db_path: Path = BACKEND_DIR / "data" / "xiaoqi.db"
     frontend_dist: Path | None = None
 
@@ -134,6 +137,16 @@ def load_config(path: str | Path | None = None) -> Config:
         c.sitting_lw_repo = str(p)
     c.sitting_lw_checkpoint = str(_dig(raw, "sitting", "lw_checkpoint",
                                        default=c.sitting_lw_checkpoint))
+
+    # 坐姿判定模型（2026-12-16）：模型文件相对 backend/ 解析
+    mp = _dig(raw, "sitting", "posture_model", default=c.sitting_posture_model) or ""
+    if mp:
+        p = Path(mp).expanduser()
+        if not p.is_absolute():
+            p = (BACKEND_DIR / p).resolve()
+        c.sitting_posture_model = str(p)
+    pth = _dig(raw, "sitting", "posture_threshold", default=None)
+    c.sitting_posture_threshold = None if pth is None else float(pth)
 
     dbp = _dig(raw, "storage", "path", default=None)
     c.db_path = (BACKEND_DIR / dbp) if dbp else c.db_path

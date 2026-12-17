@@ -25,8 +25,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from xiaoqi.config import BACKEND_DIR, load_config               # noqa: E402
-from xiaoqi.rules.sitting_rules import (REASON_TEXT, classify,   # noqa: E402
-                                        compute_metrics)
+from xiaoqi.rules.posture_classifier import PostureClassifier    # noqa: E402
+from xiaoqi.rules.sitting_rules import (REASON_TEXT,             # noqa: E402
+                                        compute_metrics,
+                                        has_face_keypoints)
 from xiaoqi.vision.pose_lw import (KP_NAMES, LWPoseEstimator,    # noqa: E402
                                    NUM_KPTS, draw_skeleton)
 
@@ -61,7 +63,37 @@ def _metrics(pts: dict, w: int, h: int, cfg) -> dict:
                                                       0.03)))
 
 
-def _save_annotated(frame, people: list[dict], cfg, out_arg: str) -> Path | None:
+def _judge(pts: dict, w: int, h: int, cfg, classifier) -> dict:
+    """与 spot_check 同口径的判定，供离线单图验证使用。"""
+    m = _metrics(pts, w, h, cfg)
+    if len(pts) < int(getattr(cfg, "sitting_min_visible_kpts", 4)):
+        return {"state": "unknown", "confidence": 0.0,
+                "reason": f"too_few_kpts:{len(pts)}", "metrics": m}
+    if not has_face_keypoints(pts):
+        return {"state": "unknown", "confidence": 0.0,
+                "reason": "missing_face_kpts", "metrics": m}
+    if m.get("edge_clipped"):
+        return {"state": "unknown", "confidence": 0.0,
+                "reason": "edge_clipped", "metrics": m}
+    if classifier is None or not classifier.ok:
+        return {"state": "unknown", "confidence": 0.0,
+                "reason": "classifier_unavailable", "metrics": m}
+    pred = classifier.predict(pts, w, h)
+    prob_normal = float(pred["prob_normal"])
+    return {
+        "state": pred["label"],
+        "confidence": round(max(prob_normal, float(pred["prob_abnormal"])), 4),
+        "reason": "model_normal" if pred["label"] == "normal" else "model_abnormal",
+        "metrics": m,
+        "label": pred["label"],
+        "prob_normal": prob_normal,
+        "prob_abnormal": pred["prob_abnormal"],
+        "threshold": pred["threshold"],
+    }
+
+
+def _save_annotated(frame, people: list[dict], cfg, out_arg: str,
+                    classifier=None) -> Path | None:
     """把每个人的 18 点骨架画上去另存；没检测到人时留一行提示。"""
     import cv2
 
@@ -79,7 +111,7 @@ def _save_annotated(frame, people: list[dict], cfg, out_arg: str) -> Path | None
             for idx, (x, y, _score) in pts.items():
                 color = (60, 90, 255) if idx in CHECK_POINTS else (120, 160, 255)
                 cv2.circle(img, (int(x), int(y)), 4, color, -1)
-            state, _conf, _reason = classify(_metrics(pts, w, h, cfg), cfg)
+            state = _judge(pts, w, h, cfg, classifier)["state"]
             anchor = pts.get(0) or next(iter(pts.values()))
             cv2.putText(img, f"#{i} {person['score']:.2f} {state}",
                         (int(anchor[0]) + 8, int(anchor[1]) - 8),
@@ -144,6 +176,17 @@ def main() -> int:
         return 1
     print(f"模型：{est.checkpoint}")
 
+    classifier = PostureClassifier(
+        model_path=getattr(cfg, "sitting_posture_model", ""),
+        threshold=getattr(cfg, "sitting_posture_threshold", None),
+    )
+    if not classifier.ok:
+        print("❌ 坐姿分类模型不可用：\n" + (classifier.last_error or "原因未知"),
+              file=sys.stderr)
+        est.close()
+        return 1
+    print(f"坐姿分类模型：{cfg.sitting_posture_model}（阈值 {classifier.threshold:.2f}）")
+
     people = est.infer(frame)
     print(f"推理耗时：{est.infer_ms} ms")
     print(f"检测到人数：{len(people)}")
@@ -154,30 +197,36 @@ def main() -> int:
         print("   2) 光线太暗或强逆光；")
         print("   3) 半身到全身照都行，但尽量照到「头—肩—腰」。")
         if args.out:
-            _save_annotated(frame, people, cfg, args.out)
+            _save_annotated(frame, people, cfg, args.out, classifier)
         est.close()
+        classifier.close()
         return 2
 
     print("\n=== 每人检测结果（18 点）===")
     for i, person in enumerate(people):
         pts = person["pts"]
-        m = _metrics(pts, w, h, cfg)
-        state, conf, reason = classify(m, cfg)
+        jd = _judge(pts, w, h, cfg, classifier)
+        m = jd["metrics"]
         visible = sorted(pts)
         print(f"\n[{i}] score={person['score']:.3f}  "
               f"可见点={len(pts)}/{NUM_KPTS}")
         names = ", ".join(f"{k}:{KP_NAMES[k]}" for k in CHECK_POINTS if k in pts)
         print(f"    关键点：{names or '（无头/颈/肩/髋）'}  全部可见索引={visible}")
         print(f"    compute_metrics -> {m}")
-        print(f"    classify -> {state}  conf={conf}  reason={reason}")
-        text = REASON_TEXT.get(reason)
+        print(f"    judge -> {jd['state']}  conf={jd['confidence']}  "
+              f"reason={jd['reason']}"
+              + (f"  normal概率={jd['prob_normal']:.4f}  "
+                 f"abnormal概率={jd['prob_abnormal']:.4f}  "
+                 f"阈值={jd['threshold']:.2f}" if "prob_normal" in jd else ""))
+        text = REASON_TEXT.get(jd["reason"])
         if text:
             print(f"      说明：{text}")
 
     if args.out:
-        _save_annotated(frame, people, cfg, args.out)
+        _save_annotated(frame, people, cfg, args.out, classifier)
 
     est.close()
+    classifier.close()
     print("\n✅ 检测完成")
     return 0
 

@@ -22,6 +22,9 @@ const STATE_MAP = {
   away:       { text: '离开（待机）', tone: 'idle' },
   drinking:   { text: '喝水（计数）', tone: 'info' },
   unknown:    { text: '检测中', tone: 'idle' },
+  // 2026-12-16 起坐姿抽检由分类模型输出 normal / abnormal（异常含驼背、歪头等）
+  normal:     { text: '正常（健康）', tone: 'ok' },
+  abnormal:   { text: '异常（注意）', tone: 'warn' },
 };
 
 /** 演示工具条（文案与参考图截图逐字一致） */
