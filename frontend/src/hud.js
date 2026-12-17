@@ -4,7 +4,7 @@
  *
  * 结构（照参考图截图）：
  *   - 左上：演示工具条 10 钮（视角方式/电脑设置/配置/导入/隐形/镜子/日历/水杯/监视/相机）
- *   - 左下：今日步数卡（XQ-006 手机同步）+ 坐姿抽检行（XQ-012）+ 伙伴状态卡（正直（健康）式样 + 状态点）
+ *   - 左下：今日步数卡（XQ-006 手机同步）+ 坐姿抽检行（XQ-012）+ 伙伴动作卡
  *   - 右上：FPS（M3-6 取证用，小且淡）
  *   - 底部中间：toast（演示占位提示，1.6s 自灭）
  *
@@ -14,15 +14,7 @@
  * 抽检行（setSitting）是 XQ-012 的独立通路：60s 一次、单帧绝对阈值，不参与状态机。
  */
 
-/** 伙伴状态枚举 → 展示文案 + 状态点色调（与后端 machine.py 6 值枚举对齐） */
-const STATE_MAP = {
-  upright:    { text: '正直（健康）', tone: 'ok' },
-  slouch:     { text: '驼背（注意）', tone: 'warn' },
-  desk_hunch: { text: '伏案（提醒）', tone: 'warn' },
-  away:       { text: '离开（待机）', tone: 'idle' },
-  drinking:   { text: '喝水（计数）', tone: 'info' },
-  unknown:    { text: '检测中', tone: 'idle' },
-};
+import { actions, describeCheck } from './partner-status.js';
 
 /** 演示工具条（文案与参考图截图逐字一致） */
 const TOOLS = [
@@ -67,12 +59,11 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
       <div class="hud-check" data-hud="check" data-tone="idle">
         <span class="hud-check-label">坐姿抽检</span>
         <span class="hud-check-value" data-hud="check-value">等待首次抽检</span>
-        <progress class="hud-confidence" hidden aria-label="抽检置信度" max="1"></progress>
       </div>
       <div class="hud-partner" data-hud="partner">
         <span class="hud-dot is-idle" data-hud="dot"></span>
         <span class="hud-partner-body">
-          <span class="hud-partner-label">伙伴状态</span>
+          <span class="hud-partner-label">小栖在做什么</span>
           <span class="hud-partner-value" data-hud="state">—</span>
         </span>
       </div>
@@ -116,7 +107,6 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
   `;
   document.body.appendChild(root);
 
-  const confidenceEl = root.querySelector('.hud-confidence');
   const connectionEl = root.querySelector('[data-hud="connection"]');
   const toolbarEl = root.querySelector('[data-hud="toolbar"]');
   const stepsEl = root.querySelector('[data-hud="steps"]');
@@ -264,7 +254,7 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
     setState(key) {
       if (key === lastStateKey) return; // 同值重入不闪不碰 DOM
       lastStateKey = key;
-      const s = STATE_MAP[key];
+      const s = actions[key];
       if (s) {
         stateEl.textContent = s.text;
         dotEl.className = `hud-dot is-${s.tone}`;
@@ -292,23 +282,12 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
     setSitting(msg) {
       const r = (msg && (msg.sitting || msg)) || {};
       const ts = Number(r.ts ?? msg?.ts);
-      if (r.ok === false || !r.state) {
-        confidenceEl.hidden = true;
-        checkEl.dataset.tone = 'idle';
-        checkValueEl.textContent = r.error ? '抽检失败' : '等待首次抽检';
-        checkEl.title = r.error || '';
-        return;
-      }
-      const s = STATE_MAP[r.state];
-      const conf = Number(r.confidence);
-      confidenceEl.hidden = !Number.isFinite(conf) || conf <= 0 || conf > 1;
-      if (!confidenceEl.hidden) confidenceEl.value = conf;
-      const pct = Number.isFinite(conf) && conf > 0 ? `${Math.round(conf * 100)}%` : '—';
-      // 用抓拍时刻，不用「现在」：最新一条可能是几分钟前的，界面不能骗人
-      const hms = Number.isFinite(ts) ? new Date(ts).toTimeString().slice(0, 8) : '--:--:--';
-      checkEl.dataset.tone = s ? s.tone : 'idle';
-      checkValueEl.textContent = `${hms} · ${s ? s.text : r.state} · ${pct}`;
-      checkEl.title = r.reason_text || '';
+      const check = describeCheck(r);
+      const time = Number.isFinite(ts) && ts > 0 && (r.state || r.error)
+        ? new Date(ts).toTimeString().slice(0,8)+' · ' : '';
+      checkEl.dataset.tone = check.tone;
+      checkValueEl.textContent = time+check.text;
+      checkEl.title = r.error || '';
       flashCard(checkEl); // 60s 一轮的结果回流必须可见（AC-07 实测观测点）
     },
     /**

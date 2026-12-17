@@ -174,8 +174,10 @@ let sipTimer = null;
 function applyPose(pose) {
   if (pose && typeof pose === 'object' && pose.state) {
     lastPoseState = pose.state;
-    if (sipTimer === null) partner.setState(pose.state);
-    hud.setState(pose.state);
+    if (sipTimer === null) {
+      partner.setState(pose.state);
+      hud.setState(pose.state);
+    }
   }
 }
 
@@ -429,10 +431,12 @@ async function markDrank() {
         return;
       }
       partner.setState('drinking');
+      hud.setState('drinking');
       clearTimeout(sipTimer);
       sipTimer = setTimeout(() => {
         sipTimer = null;
         partner.setState(lastPoseState);
+        hud.setState(lastPoseState);
       }, 2600);
       hud.showToast(`已记录 · 今日第 ${resp.count_today} 杯`);
     } else {
@@ -595,6 +599,7 @@ if (import.meta.env.DEV) {
 // 正面，内容用带电脑边框的浮窗承载；屏幕 mesh 本身只作 3D 里的「亮屏」）
 const screenPanel = createScreenPanel({
   onClose: () => fadePartnerForMonitor(false),
+  getAction: () => partner.getState(),
   getPlantProgress: () => plantGrowth.progress,
 });
 

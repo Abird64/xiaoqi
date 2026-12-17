@@ -16,16 +16,11 @@
  * 设置  GET /api/settings 与字段级更新。
  */
 
+import { actions, describeCheck } from './partner-status.js';
 import { describePhone } from './steps.js';
 
 const TABS = ['overview', 'week', 'settings', 'pairing', 'import', 'privacy'];
 const TAB_LABEL = { overview: '概览', week: '近七天', settings: '设置', pairing: '配对', import: '导入', privacy: '隐私' };
-
-/** 协议 §4.1 pose_state 枚举的中文展示（协议冻结，6 值稳定；未知值按原文显示） */
-const POSE_LABEL = {
-  upright: '坐直', slouch: '驼背', desk_hunch: '伏案',
-  away: '离开', drinking: '喝水', unknown: '检测中',
-};
 
 function esc(s) {
   return String(s).replace(/[&<>"']/g, (ch) => ({
@@ -33,7 +28,7 @@ function esc(s) {
   }[ch]));
 }
 
-export function createScreenPanel({ onClose, getPlantProgress } = {}) {
+export function createScreenPanel({ onClose, getAction, getPlantProgress } = {}) {
   const root = document.createElement('div');
   root.className = 'screen-panel';
   root.hidden = true;
@@ -77,7 +72,7 @@ export function createScreenPanel({ onClose, getPlantProgress } = {}) {
     ]);
     if (request !== revision) return;
     const phone = state?.phone ?? null;
-    const pose = state?.pose?.state ?? null;
+    const action = actions[getAction?.()];
     const calibrated = state?.capabilities_ready?.calibrated;
     const stepView = describePhone(phone);
     const plant = getPlantProgress?.();
@@ -102,9 +97,10 @@ export function createScreenPanel({ onClose, getPlantProgress } = {}) {
       ['今日步数', stepView.value ? `${stepView.value} 步` : '无数据', esc(stepView.note)],
       ['书架盆栽', plant ? plant.label : '—',
         plant ? `近 7 天 ${plant.total.toLocaleString()} 步 · ${growthNote}` : growthNote],
-      ['伙伴状态', pose ? (POSE_LABEL[pose] || esc(pose)) : '—', '随伙伴动作更新'],
+      ['小栖的动作', action?.text ?? '—', '打开概览时的角色动画'],
       ['坐姿校准', calibrated === true ? '已校准' : calibrated === false ? '未校准' : '—', '点墙上镜子可重新校准'],
-      ['最近坐姿抽检', sit?.state ? (POSE_LABEL[sit.state] || esc(String(sit.state))) : '等待首检', '每分钟抽检一次'],
+      ['最近坐姿抽检', sitting ? describeCheck(sit).text : '暂时无法读取',
+        sit?.ts ? new Date(sit.ts).toTimeString().slice(0,8) : esc(sitting?.last_error || '等待抽检数据')],
       ['喝水次数', cups !== null ? `${cups} 杯` : '—', cups !== null ? '点桌上的水杯记录' : '暂无饮水记录'],
       ['久坐时长', sittingText !== null ? esc(sittingText) : '—',
         sittingText !== null
