@@ -268,6 +268,13 @@ body:has(.screen-panel:not([hidden])) .hud-summary,
   animation: hud-flash 0.65s ease-out;
 }
 
+.study .hud-summary .hud-flash { animation-name: study-update; }
+
+@keyframes study-update {
+  from { border-color: #c98d48; background-color: #ffd99445; }
+  to { border-color: var(--hud-border); background-color: transparent; }
+}
+
 @keyframes hud-flash {
   0% {
     border-color: rgba(255, 217, 160, 0.9);
