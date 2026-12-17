@@ -14,10 +14,10 @@ import * as THREE from 'three';
 /**
  * 可交互物件（界面原型 §二 物件×功能表中有入口功能的 5 件）：
  *   mug 水杯 → UC-03 喝水 | monitor 显示器 → 电脑屏 | calendar 日历本 → UC-04
- *   mirror 镜子 → UC-07 校准 | web-camera 小相机 → UC-10 隐私
+ *   mirror 镜子 → UC-07 校准
  * 盆栽（常驻观察）、闹钟（到点自响）、吊灯（氛围）按原型**不做入口**，点了算空白。
  */
-const PICKABLE = new Set(['mug', 'monitor', 'calendar', 'mirror', 'web-camera']);
+const PICKABLE = new Set(['mug', 'monitor', 'calendar', 'mirror']);
 
 /** 射线只进这 5 组的子树：全场景 raycast 会扫到 28MB 蒙皮伙伴
  *  （SkinnedMesh 射线要逐顶点骨骼采样），拖视角时每 80ms 一次 = 掉帧源。 */

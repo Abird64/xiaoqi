@@ -336,21 +336,6 @@ function buildMonitor() {
   anchor.position.set(0, 0.37, 0.02);
   group.add(anchor);
 
-  // 摄像头放显示器顶（坑 5）
-  const camBody = roundedBox(0.1, 0.045, 0.05, 0.02, clay(0x40444a));
-  camBody.name = NAME.webCamera;
-  camBody.position.set(0, 0.575, 0);
-  camBody.castShadow = true;
-  group.add(camBody);
-
-  const lens = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.013, 0.013, 0.02, 12),
-    clay(0x1c1f24, { roughness: 0.4 })
-  );
-  lens.name = 'web-camera-lens';
-  lens.rotation.x = Math.PI / 2;
-  lens.position.set(0, 0.575, 0.033);
-  group.add(lens);
 
   return group;
 }

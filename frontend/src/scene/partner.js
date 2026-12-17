@@ -188,10 +188,15 @@ export function createPartner({ study = false, height = 1.0, modelUrl = './asset
 
   const POSE_KEYS = Object.keys(POSES.upright);
 
+  // 近景下限制脊柱累积前倾，避免头部穿入显示器。
+  const hunch = { ...POSES.desk_hunch, hipsPitch: 0.1, spinePitch: 0.17,
+    chestPitch: 0.13, headPitch: 0.18, headYaw: -0.2, armReachL: 1, armReachR: 1 };
+
   function setState(next) {
     if (!POSES[next]) return false;
     stateName = next;
-    for (const k of POSE_KEYS) target[k] = POSES[next][k] ?? 0;
+    const pose = study && next === 'desk_hunch' ? hunch : POSES[next];
+    for (const k of POSE_KEYS) target[k] = pose[k] ?? 0;
     return true;
   }
 

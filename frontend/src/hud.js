@@ -28,7 +28,7 @@ const STATE_MAP = {
 const TOOLS = [
   ['view', '视角方式'], ['pc', '电脑设置'], ['config', '配置'], ['import', '导入'],
   ['stealth', '隐形'], ['mirror', '镜子'], ['calendar', '日历'], ['mug', '水杯'],
-  ['monitor', '监视'], ['camera', '相机'],
+  ['monitor', '监视'], ['camera', '隐私'],
 ];
 
 export function createHud({ onTool, onCalibrate, onDrink, initialState = 'upright', showToolbar = true } = {}) {
@@ -48,6 +48,12 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
         </svg>
         <strong>小栖</strong>
         <span data-hud="connection">未连接</span>
+        <button type="button" class="hud-privacy" aria-label="隐私说明" title="隐私说明">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M12 2 3.5 6v5q0 7 8.5 11 8.5-4 8.5-11V6Z"/>
+            <path d="m8 12 3 3 5-6"/>
+          </svg>
+        </button>
       </header>
       <div class="hud-steps" data-hud="steps" data-tone="idle">
         <span class="hud-steps-label">今日步数</span>
@@ -75,7 +81,8 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
 
     <!-- 物件浮卡（界面原型：相机=隐私快捷卡，镜子=校准入口；轻量浮层，不是页面） -->
     <div class="hud-card" data-hud="card-privacy" hidden>
-      <header>小相机 · 摄像头状态</header>
+      <header>隐私说明</header>
+      <button type="button" class="hud-privacy-close" aria-label="关闭隐私说明">×</button>
       <ul>
         <li>摄像头画面：<b>不落盘 · 不上传</b></li>
         <li>姿态：仅关键点数值，不存图像</li>
@@ -197,6 +204,16 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
 
   // ---- 物件浮卡：同一时刻至多一张（隐私卡 / 校准卡互斥）----
   let openCard = null;
+  const privacyButton = root.querySelector('.hud-privacy');
+  const closePrivacy = root.querySelector('.hud-privacy-close');
+  privacyButton.addEventListener('click', () => {
+    onTool?.('camera');
+    closePrivacy.focus();
+  });
+  closePrivacy.addEventListener('click', () => {
+    hideCard();
+    privacyButton.focus();
+  });
 
   function hideCard() {
     if (!openCard) return;

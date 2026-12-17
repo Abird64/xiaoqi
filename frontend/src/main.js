@@ -312,7 +312,6 @@ const VIEWS = {
   mirror:   { pos: [-1.26, 1.42, -0.36], tgt: [-2.9, 1.42, -0.36] },
   // calendar：板心 (-2.97,1.92,-1.693)（此前 tgt z=-1.85 偏了 0.16）
   calendar: { pos: [-1.95, 1.95, -1.69], tgt: [-2.9, 1.92, -1.69] },
-  camera:   { pos: [-0.4, 1.55, -1.45], tgt: [-1.30, 1.32, -1.45] }, // 小相机（显示器顶）
 };
 const VIEW_CYCLE = ['default', 'desk', 'chair']; // 「视角方式」循环序
 let viewIdx = 0;
@@ -328,7 +327,6 @@ const TOOL_MAP = {
   // 日历的 toast 不再写死：点它时读当前步数快照（见 calendarToast）
   calendar: { view: 'calendar', toast: null },
   mug:      { view: 'mug',      card: 'drink', toast: '水杯 · 数据卡看今日喝水，「记一杯」才记录' },
-  camera:   { view: 'camera',   toast: '演示占位 · 小相机 = 隐私状态快捷入口（UC-10）' },
 };
 
 // 直达机位：?view=calendar / desk / ... —— 截图取证与演示脚本用（工具条之外的第二个入口）
@@ -499,6 +497,10 @@ function restorePolar() {
 }
 
 function handleTool(tool) {
+  if (tool === 'camera') {
+    hud.showCard('privacy');
+    return;
+  }
   if (tool === 'stealth') {
     hud.setStealth(true);
     return;
@@ -604,7 +606,6 @@ const PICK_ACTIONS = {
   monitor: { view: 'monitor', panel: 'computer' },
   calendar: { view: 'calendar', toast: 'calendar' },
   mirror: { view: 'mirror', card: 'calibrate' },
-  'web-camera': { view: 'camera', card: 'privacy' },
   // （pulse 删后 target 已是死字段：全表不再带 target）
 };
 

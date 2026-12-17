@@ -808,3 +808,19 @@ body:has(.screen-panel:not([hidden])) .hud-summary,
 @media (max-height: 480px) {
   .study .hud-summary { max-height: calc(100dvh - 36px); overflow: auto; pointer-events: auto; }
 }
+
+.hud-privacy, .hud-privacy-close {
+  pointer-events: auto;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.hud-privacy { margin: -6px -8px -6px 0; }
+.hud-privacy-close { position: absolute; right: 10px; top: 10px; font-size: 22px; }
+.hud-privacy:hover, .hud-privacy-close:hover { background: #809d842b; }

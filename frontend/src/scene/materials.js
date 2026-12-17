@@ -94,7 +94,6 @@ export const NAME = {
   screen: 'screen',
   keyboard: 'keyboard',
   mouse: 'mouse',
-  webCamera: 'web-camera',
   mug: 'mug',
   clock: 'clock',
   plant: 'plant',
