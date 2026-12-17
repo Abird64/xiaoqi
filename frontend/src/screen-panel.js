@@ -39,10 +39,10 @@ export function createScreenPanel({ onClose } = {}) {
     <div class="screen-window">
       <header class="screen-titlebar">
         <span class="screen-title">小栖 · 电脑屏</span>
-        <nav class="screen-tabs">
+        <nav class="screen-tabs" aria-label="电脑功能">
           ${TABS.map((t) => `<button type="button" data-tab="${t}">${TAB_LABEL[t]}</button>`).join('')}
         </nav>
-        <button type="button" class="screen-close" title="关闭（Esc 或点空白也可）">✕</button>
+        <button type="button" class="screen-close" aria-label="关闭电脑屏" title="关闭（Esc 或点空白也可）">✕</button>
       </header>
       <div class="screen-body" data-body></div>
     </div>
@@ -315,7 +315,13 @@ export function createScreenPanel({ onClose } = {}) {
 
   function renderTab(tab) {
     currentTab = tab;
-    tabEls.forEach((el) => el.classList.toggle('is-active', el.dataset.tab === tab));
+    bodyEl.scrollTop = 0;
+    tabEls.forEach((el) => {
+      const active = el.dataset.tab === tab;
+      el.classList.toggle('is-active', active);
+      el.setAttribute('aria-pressed', String(active));
+      if (active) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    });
     if (tab === 'overview') renderOverview();
     else if (tab === 'settings') renderSettings();
     else if (tab === 'pairing') renderPairing();

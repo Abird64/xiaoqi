@@ -3,7 +3,7 @@
  * 分日口径 = UTC+8 墙钟（对齐后端 /api/history），与宿主时区无关。
  * 跑法：cd frontend && node --test test/
  */
-import test from 'node:test';
+import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { normalizeDrink } from '../src/drink-day.js';
@@ -11,6 +11,11 @@ import { normalizeDrink } from '../src/drink-day.js';
 // pi 终验复核口径：任一时区算同一边界 —— UTC+8 的 2026-12-15 00:00
 // （= UTC 2026-12-14T16:00Z；pi 指正：这才是 UTC+8 零点，不是 08:00）
 const BOUNDARY = Date.UTC(2026, 11, 14, 16, 0, 0);
+
+// 固定在样例当天中午，避免测试结果随运行日期改变。
+beforeEach((t) => {
+  t.mock.method(Date, 'now', () => BOUNDARY + 12 * 3600e3);
+});
 const D = (ts) => ({ count_today: 3, last_ts: ts });
 
 test('UTC+8 今天 00:00 整喝的 → 保留 3 杯（边界含当日）', () => {

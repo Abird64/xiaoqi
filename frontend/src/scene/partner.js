@@ -109,7 +109,7 @@ const POSES = {
 
 export const PARTNER_STATES = Object.keys(POSES);
 
-export function createPartner({ height = 1.0, modelUrl = './assets/monster.glb' } = {}) {
+export function createPartner({ study = false, height = 1.0, modelUrl = './assets/monster.glb' } = {}) {
   const root = new THREE.Group();
   root.name = 'partner';
   root.scale.setScalar(height);
@@ -137,6 +137,18 @@ export function createPartner({ height = 1.0, modelUrl = './assets/monster.glb' 
           child.frustumCulled = false;
           if (child.material) {
             child.material.roughness = Math.max(child.material.roughness || 0.6, 0.55);
+            const mat = child.material;
+            if (study && mat.name === 'MAT_Body') {
+              mat.color.setHex(0x416fa2);
+              mat.emissive.setHex(0x102039);
+              mat.roughness = 0.94;
+              mat.metalness = 0;
+            } else if (study && mat.name === 'MAT_Iris') {
+              mat.color.setHex(0x182437);
+              mat.roughness = 0.28;
+            } else if (study && mat.name === 'MAT_Glint') {
+              mat.emissive.setHex(0xfff7dc);
+            }
             child.material.needsUpdate = true;
           }
         }
@@ -171,6 +183,8 @@ export function createPartner({ height = 1.0, modelUrl = './assets/monster.glb' 
   const target = { ...POSES.upright };
   let stateName = 'upright';
   let elapsed = 0;
+  let glance = 0;
+  const canGlance = study && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   const POSE_KEYS = Object.keys(POSES.upright);
 
@@ -241,7 +255,13 @@ export function createPartner({ height = 1.0, modelUrl = './assets/monster.glb' 
       //    节律，周期错开避免机械感；幅度 3–5°，不抢状态本身的戏）
       const idleHeadYaw = Math.sin(elapsed * 0.45) * 0.05 + Math.sin(elapsed * 0.17) * 0.03;
       const idleHeadRoll = Math.sin(elapsed * 0.3 + 1.2) * 0.025;
-      applyDeltaEuler('Head', current.headPitch, current.headYaw + idleHeadYaw, current.headRoll + idleHeadRoll);
+      // 端坐时偶尔侧头，姿态切换时平滑收回。
+      const phase = elapsed % 17;
+      const look = canGlance && stateName === 'upright' && phase < 3
+        ? Math.sin(Math.PI * phase / 3) ** 2 : 0;
+      glance += (look - glance) * k;
+      applyDeltaEuler('Head', current.headPitch - glance * 0.08,
+        current.headYaw + idleHeadYaw - glance * 0.52, current.headRoll + idleHeadRoll + glance * 0.09);
 
       // 4. 手臂：向前平伸搭在桌面上；端坐/伏案时小手在键盘上高频轻敲
       //    （幅度 ±2° 级别，肉眼是「在忙」而不是「抽搐」；左右手相位错开）

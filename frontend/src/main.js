@@ -23,6 +23,7 @@
  */
 import * as THREE from 'three';
 import './style.css';
+import { styleStudy } from './scene/atelier.js';
 import { NAME } from './scene/materials.js';
 import { createRoom } from './scene/room.js';
 import { createPartner, PARTNER_STATES } from './scene/partner.js';
@@ -30,7 +31,6 @@ import { createViewer, DEFAULT_CAM } from './viewer.js';
 import { createHud } from './hud.js';
 import { createCalendarFace } from './scene/calendarFace.js';
 import { createLive } from './live.js';
-import { setupStudio } from './studio.js';
 import { describePhone } from './steps.js';
 import { normalizeDrink } from './drink-day.js';
 import { createInteract } from './interact.js';
@@ -73,7 +73,12 @@ const viewer = createViewer(canvas, {
 });
 
 // ---- 房间 ----
-const room = createRoom({ grid: params.get('grid') !== '0' });
+const study = params.get('art') === '1';
+const room = createRoom({ grid: study ? params.get('grid') === '1' : params.get('grid') !== '0' });
+if (study) {
+  styleStudy(room);
+  document.body.classList.add('study');
+}
 scene.add(room);
 
 // ---- 健康伙伴（XQ-004）----
@@ -81,7 +86,7 @@ scene.add(room);
 // 房间的椅子朝 -z（对着桌子），若让它坐进椅子，默认机位看到的会是后脑勺。
 // 身高 1.2 m：坐在桌上会挡住显示器，站在地上放 1.0 m 又太不起眼（默认机位下只有 6% 画面高）。
 // 位置按默认机位 (3.0, 1.8, 1.8) → (-2.2, 1.0, -1.6) 的视锥调过，见 frontend/README。
-const partner = createPartner({ height: 1.15 });
+const partner = createPartner({ height: 1.15, study });
 // 应用 Studio 精调坐姿与位置
 partner.group.position.set(-2.024, 0.25, -1.45);
 partner.group.rotation.set(0, 1.571, 0);
@@ -327,7 +332,14 @@ const TOOL_MAP = {
 };
 
 // 直达机位：?view=calendar / desk / ... —— 截图取证与演示脚本用（工具条之外的第二个入口）
-const startView = params.get('view');
+if (study) {
+  const portrait = innerWidth < innerHeight;
+  VIEWS.default = {
+    pos: portrait ? [-0.42, 1.55, 1.9] : [0.06, 1.65, 1.26],
+    tgt: [-1.65, 1.04, -1.44],
+  };
+}
+const startView = params.get('view') ?? (study && !['az', 'el', 'dist'].some(k => params.has(k)) ? 'default' : null);
 if (startView && VIEWS[startView]) {
   viewer.flyTo(VIEWS[startView].pos, VIEWS[startView].tgt, 1);
   relaxPolar(startView); // 特写机位俯角深于轨道上限，不同步放宽会被 update() 拍下来
@@ -577,23 +589,6 @@ if (import.meta.env.DEV) {
 }
 
 
-// ---- 挂载小栖 3D 资产与场景工作室 (Studio) ----
-// 开发者工具（多物件变换/导出 scene-layout.json），**默认隐藏**：
-// 界面原型原则二「入口 = 物件」，演示画面里不该挂着编辑面板。
-// ?studio=1 显式打开（调布局时用）。
-if (params.get('studio') === '1') {
-  setupStudio({
-    scene,
-    viewer,
-    partner,
-    room,
-    onSave: (config) => {
-      console.log('[Studio] 保存最新场景配置:', config);
-    }
-  });
-}
-
-
 // ============================================================
 // 物件点击交互（界面原型原则二「入口 = 物件」；导航 = 镜头推近/拉远）
 // ============================================================
@@ -767,3 +762,20 @@ function scheduleReconnect() {
 // 启动 WebSocket 监听。?live=0 是纯离线演示：不连 WS，姿态停在 ?state= 初值
 //（此前无条件连接，服务端推送会覆盖初值，README 承诺的离线模式失效）。
 if (liveEnabled) connectWs();
+
+// ---- 挂载小栖 3D 资产与场景工作室 (Studio) ----
+// 开发者工具（多物件变换/导出 scene-layout.json），**默认隐藏**：
+// 界面原型原则二「入口 = 物件」，演示画面里不该挂着编辑面板。
+// ?studio=1 显式打开（调布局时用）。
+if (params.get('studio') === '1') {
+  const { setupStudio } = await import('./studio.js');
+  setupStudio({
+    scene,
+    viewer,
+    partner,
+    room,
+    onSave: (config) => {
+      console.log('[Studio] 保存最新场景配置:', config);
+    }
+  });
+}

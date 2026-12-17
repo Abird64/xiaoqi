@@ -1,8 +1,8 @@
 :root {
-  --hud-bg: rgba(20, 24, 30, 0.62);
+  --hud-bg: rgba(17, 26, 38, 0.82);
   --hud-border: rgba(255, 255, 255, 0.14);
   --hud-fg: #f2f1ec;
-  --hud-dim: rgba(242, 241, 236, 0.6);
+  --hud-dim: rgba(242, 241, 236, 0.78);
   --hud-warm: #ffd9a0;
   --hud-ok: #6fbf5a;
   --hud-warn: #e8a33d;
@@ -84,7 +84,7 @@ body {
 }
 
 .hud-tool:hover {
-  background: rgba(255, 217, 160, 0.2);
+  background: rgba(64, 54, 44, 0.94);
   border-color: rgba(255, 217, 160, 0.55);
 }
 
@@ -92,11 +92,27 @@ body {
   transform: scale(0.96);
 }
 
+/* 饮水记录和同步提示会改变卡片高度，交给布局计算间距。 */
+.hud-summary {
+  position: absolute;
+  bottom: 14px;
+  left: 14px;
+  display: grid;
+  gap: 6px;
+  max-width: calc(100% - 28px);
+}
+
+.hud-check {
+  grid-row: 1;
+}
+
+body:has(.screen-panel:not([hidden])) .hud-summary,
+.hud:has(.hud-card:not([hidden])) .hud-summary {
+  display: none;
+}
+
 /* ---- 左下：今日步数卡（XQ-006 手机同步；无数据 / 待同步 / 已同步 三态） ---- */
 .hud-steps {
-  position: absolute;
-  left: 14px;
-  bottom: 74px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -156,9 +172,6 @@ body {
 
 /* ---- 左下：坐姿抽检行（XQ-012；60s 一次，独立于伙伴状态，不覆盖它） ---- */
 .hud-check {
-  position: absolute;
-  left: 14px;
-  bottom: 152px;
   display: flex;
   align-items: baseline;
   gap: 7px;
@@ -187,9 +200,6 @@ body {
 
 /* ---- 左下：伙伴状态卡 ---- */
 .hud-partner {
-  position: absolute;
-  left: 14px;
-  bottom: 14px;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -261,7 +271,7 @@ body {
 @keyframes hud-flash {
   0% {
     border-color: rgba(255, 217, 160, 0.9);
-    background-color: rgba(255, 217, 160, 0.18);
+    background-color: rgba(73, 59, 43, 0.94);
   }
   100% {
     border-color: var(--hud-border);
@@ -340,7 +350,9 @@ body {
   left: 50%;
   bottom: 130px;
   transform: translateX(-50%);
-  min-width: 300px;
+  width: calc(100% - 24px);
+  max-height: calc(100% - 200px);
+  overflow-y: auto;
   max-width: 380px;
   padding: 12px 16px 12px;
   border-radius: 12px;
@@ -637,4 +649,122 @@ body {
   border-radius: 6px;
   white-space: pre-wrap;
   min-height: 2.6em;
+}
+
+.hud button:focus-visible,
+.screen-panel :focus-visible {
+  outline: 2px solid var(--hud-warm);
+  outline-offset: -2px;
+}
+
+.screen-body {
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+
+.sp-file {
+  max-width: 100%;
+}
+
+@media (max-width: 800px), (max-height: 520px) {
+  .hud-toolbar {
+    right: 78px;
+    max-width: none;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    pointer-events: auto;
+    scrollbar-width: thin;
+  }
+
+  .hud-tool {
+    flex: none;
+    min-height: 40px;
+    font-size: 13px;
+  }
+
+  .hud-toast {
+    top: 68px;
+    bottom: auto;
+    width: max-content;
+    max-width: calc(100% - 24px);
+  }
+
+  .hud-card {
+    bottom: 14px;
+    max-height: calc(100% - 132px);
+  }
+
+  .hud-card-btn, .sp-btn, .screen-close, .screen-tabs button {
+    min-height: 40px;
+  }
+
+  .screen-window {
+    top: 68px;
+    transform: translateX(-50%);
+    width: calc(100% - 20px);
+    height: calc(100% - 80px);
+    border-width: 6px;
+    font-size: 14px;
+  }
+
+  .screen-title {
+    display: none;
+  }
+
+  .screen-close {
+    min-width: 40px;
+  }
+
+  .screen-tabs button {
+    padding-inline: 7px;
+  }
+
+  .sp-input {
+    font-size: 16px;
+    min-height: 36px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud *, .hud *::before, .hud *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* 工作角试色版。将三张状态卡收进同一块暖灰色底板。 */
+.study .hud-summary {
+  background: rgba(46, 40, 39, 0.8);
+  border: 1px solid rgba(255, 241, 211, 0.24);
+  border-radius: 18px;
+  box-shadow: 0 6px 24px rgba(49, 31, 21, 0.15);
+  backdrop-filter: blur(14px);
+  padding: 5px;
+  gap: 0;
+}
+.study .hud-summary > div {
+  background: transparent;
+  border: 0;
+  backdrop-filter: none;
+}
+.study .hud-summary > .hud-steps {
+  border-block: 1px solid rgba(255, 241, 211, 0.15);
+  border-radius: 0;
+}
+.study .hud-fps { display: none; }
+
+@media (max-width: 600px) and (orientation: portrait) {
+  .study .hud-summary {
+    grid-template-columns: 1fr 1fr;
+    right: 14px;
+  }
+  .study .hud-check {
+    grid-column: 1 / -1;
+    justify-content: center;
+  }
+  .study .hud-summary > .hud-steps {
+    min-width: 0;
+    border: none;
+    border-right: 1px solid rgba(255, 241, 211, 0.15);
+  }
 }

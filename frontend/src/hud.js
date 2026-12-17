@@ -37,29 +37,31 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
 
   // 骨架：静态文案走 innerHTML（与 XQ-008 同一约定）；动态文案一律 textContent
   root.innerHTML = `
-    <div class="hud-toolbar" data-hud="toolbar">
+    <div class="hud-toolbar" role="group" aria-label="房间工具" data-hud="toolbar">
       ${TOOLS.map(([id, label]) => `<button class="hud-tool" type="button" data-tool="${id}">${label}</button>`).join('')}
     </div>
-    <div class="hud-steps" data-hud="steps" data-tone="idle">
-      <span class="hud-steps-label">今日步数</span>
-      <span class="hud-steps-row">
-        <span class="hud-steps-value" data-hud="steps-value">无数据</span>
-        <span class="hud-steps-unit" data-hud="steps-unit"></span>
-      </span>
-      <span class="hud-steps-note" data-hud="steps-note">等待手机同步</span>
-      <span class="hud-steps-note" data-hud="drink-note" hidden></span>
-    </div>
-    <div class="hud-check" data-hud="check" data-tone="idle">
-      <span class="hud-check-label">坐姿抽检</span>
-      <span class="hud-check-value" data-hud="check-value">等待首次抽检</span>
-    </div>
-    <div class="hud-partner" data-hud="partner">
-      <span class="hud-dot is-idle" data-hud="dot"></span>
-      <span class="hud-partner-body">
-        <span class="hud-partner-label">伙伴状态</span>
-        <span class="hud-partner-value" data-hud="state">—</span>
-      </span>
-    </div>
+    <section class="hud-summary" aria-label="今日健康">
+      <div class="hud-steps" data-hud="steps" data-tone="idle">
+        <span class="hud-steps-label">今日步数</span>
+        <span class="hud-steps-row">
+          <span class="hud-steps-value" data-hud="steps-value">无数据</span>
+          <span class="hud-steps-unit" data-hud="steps-unit"></span>
+        </span>
+        <span class="hud-steps-note" data-hud="steps-note">等待手机同步</span>
+        <span class="hud-steps-note" data-hud="drink-note" hidden></span>
+      </div>
+      <div class="hud-check" data-hud="check" data-tone="idle">
+        <span class="hud-check-label">坐姿抽检</span>
+        <span class="hud-check-value" data-hud="check-value">等待首次抽检</span>
+      </div>
+      <div class="hud-partner" data-hud="partner">
+        <span class="hud-dot is-idle" data-hud="dot"></span>
+        <span class="hud-partner-body">
+          <span class="hud-partner-label">伙伴状态</span>
+          <span class="hud-partner-value" data-hud="state">—</span>
+        </span>
+      </div>
+    </section>
     <div class="hud-fps" data-hud="fps">-- FPS</div>
     <div class="hud-toast" data-hud="toast" role="status"></div>
 
