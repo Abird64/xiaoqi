@@ -257,13 +257,13 @@ function buildBody(body,fabric) {
   // 尾根埋入后腰，下层贴近坐面，中层向后翘，外层在背面展开。
   for (const s of sides) {
     add(stuffed(.045,.095,.029,0,.9,24),0xb77550,
-      s*.037,.044,-.178,-1.49,-s*.22);
+      s*.037,.048,-.221,-1.58,-s*.22);
     add(stuffed(.05,.102,.032,.08,.9,24),0xc58459,
-      s*.03,.074,-.185,-1.17,-s*.19);
+      s*.03,.074,-.18,-1.1,-s*.19);
   }
   for (let i=-2;i<=2;i++) {
-    add(stuffed(.034,.106,.034,-.16,.9,24),i%2 ? 0xd28e60 : 0xdd9d6f,
-      i*.039,.085+.004*i*i,-.261+.006*i*i,.96,-i*.24,i*.26);
+    add(stuffed(.034,.094,.031,.13,.9,24),i%2 ? 0xd28e60 : 0xdd9d6f,
+      i*.036,.083+.006*i*i,-.274+.008*i*i,.63,-i*.16,i*.37);
   }
   // 肩胛羽贴着背部弧面铺开，前翼抬起时仍覆盖肩根。
   for (const side of sides) {
@@ -337,7 +337,7 @@ function buildWing(body,s,fabric) {
 // 坐垫顶面在伙伴局部 y=.2；朝向 +z，所有转动绕对应关节。
 const poses = {
   upright:    { lean:.03, pitch:.01, yaw:-.28, reach:1.26, rest:0, sip:0, away:0 },
-  slouch:     { lean:-.14, pitch:.28, yaw:-.34, reach:-.18, rest:1, sip:0, away:0 },
+  slouch:     { lean:-.17, pitch:-.18, yaw:-.34, reach:-.18, rest:1, sip:0, away:0 },
   desk_hunch: { lean:.255, pitch:.36, yaw:-.43, reach:1.607, rest:.45, sip:0, away:0 },
   away:       { lean:0, pitch:-.12, yaw:.4, reach:.08, rest:0, sip:0, away:1 },
   drinking:   { lean:0, pitch:.08, yaw:0, reach:1.96, rest:0, sip:1, away:0 },
@@ -471,12 +471,12 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
     wings.forEach((wing,i)=>{
       const tapping = (idle || state==='desk_hunch') ? Math.sin(time*11+i*Math.PI)*.035 : 0;
       wing.rotation.order = 'ZYX';
-      wing.scale.y = 1.04 + .25*typing + .14*pose.sip - .19*fold;
+      wing.scale.y = 1.04 + .13*stretch + .25*typing + .14*pose.sip - .19*fold;
       wing.position.x = sides[i]*(.196+.044*fold-.048*pose.sip);
       wing.position.y = .267-.115*fold;
       wing.scale.z = 1-.28*fold;
       wing.position.z = .051+.078*fold+.025*typing*(1-T.MathUtils.smoothstep(pose.lean,.04,.25));
-      wing.getObjectByName("flight-feathers").rotation.y = -sides[i]*(1.52*typing + .14 + .45*fold);
+      wing.getObjectByName("flight-feathers").rotation.y = -sides[i]*(1.52*typing + .14 + .45*fold + 1.3*stretch);
       wing.rotation.x = -T.MathUtils.lerp(pose.reach+tapping,1.79,fold)*(1-stretch);
       wing.rotation.z = sides[i]*(stretch*2.34-.29*fold);
       wing.rotation.y = -sides[i]*(.24+.32*pose.sip+1.03*fold);

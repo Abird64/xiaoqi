@@ -33,14 +33,15 @@ const shadow = new T.Mesh(new T.PlaneGeometry(.76,.064),
   new T.MeshBasicMaterial({map:new T.CanvasTexture(canvas),transparent:true,depthWrite:false}));
 scene.add(shadow);
 const params = new URLSearchParams(location.search);
+const sheet = params.has("actions") && !params.has("angle");
 const joy = params.has("joy");
 const stepping = params.get("state")==="away" && params.has("walk");
-const owl = createOwl({height:1,reducedMotion:!joy && !stepping});
+const owl = createOwl({height:1,reducedMotion:!sheet && !joy && !stepping});
 scene.add(owl.group);
 const detail = params.has('angle');
 const angle = Number(params.get('angle')) || 0;
 owl.setState(params.get('state') || 'unknown');
-owl.update(stepping ? .775*(1+T.MathUtils.clamp(Number(params.get("walk")) || 0,0,1)) : 4);
+if (!sheet) owl.update(stepping ? .775*(1+T.MathUtils.clamp(Number(params.get("walk")) || 0,0,1)) : 4);
 if (joy) { owl.celebrate(); owl.update(.6); }
 shadow.visible = !detail;
 const head = owl.group.getObjectByName('owl-head');
@@ -51,9 +52,41 @@ if (owl.getState()==="away") {
 }
 if (detail || !params.has("state")) body.rotation.set(0,0,0);
 if (detail || !params.has("state")) head.rotation.set(0,0,0);
+// 在同一个角色实例上顺序取样。仅在校样页缓存关节状态，缩放窗口时不推进动画。
+function actionFrames() {
+  const frames = [];
+  for (const [state,angle,cue] of [
+    ['upright',1.12],['slouch',1.12],['desk_hunch',1.23],
+    ['upright',.6,'standup'],['drinking',.62],["away",1.72,"walk"],
+  ]) {
+    owl.setState(state);
+    owl.update(cue==='walk' ? .775*1.375 : 4.08);
+    if (cue==='standup') { owl.remind(cue); owl.update(1.3); }
+    body.position.set(0,state==='away' ? .244 : .2,0);
+    body.rotation.y = 0;
+    const restore = [];
+    owl.group.traverse(node=>{
+      const {visible} = node;
+      const lid = node.name === "upper-lid" && visible ? node.geometry.clone() : null;
+      const position = node.position.clone(), rotation = node.quaternion.clone(), scale = node.scale.clone();
+      const morph = node.morphTargetInfluences?.slice();
+      restore.push(()=>{
+        node.visible = visible;
+        if (lid) node.geometry = lid;
+        node.position.copy(position);
+        node.quaternion.copy(rotation);
+        node.scale.copy(scale);
+        if (morph) node.morphTargetInfluences[0] = morph[0];
+      });
+    });
+    frames.push({angle,restore});
+  }
+  return frames;
+}
+const frames = sheet ? actionFrames() : null;
 function render() {
   renderer.setSize(innerWidth,innerHeight);
-  const half = detail ? Math.max(.235,.34*innerHeight/innerWidth) : Math.max(.5,1.12*innerHeight/innerWidth);
+  const half = sheet ? Math.max(1,1.55*innerHeight/innerWidth) : detail ? Math.max(.235,.34*innerHeight/innerWidth) : Math.max(.5,1.12*innerHeight/innerWidth);
   camera.top = half;
   camera.bottom = -half;
   camera.right = half*innerWidth/innerHeight;
@@ -61,6 +94,17 @@ function render() {
   camera.updateProjectionMatrix();
   renderer.autoClear = false;
   renderer.clear();
+  if (sheet) {
+    frames.forEach(({angle,restore},i)=>{
+      restore.forEach(fn=>fn());
+      const x = (i%3-1)*1.02, y = i<3 ? .49 : -.49;
+      owl.group.rotation.y = angle;
+      owl.group.position.set(x,y-.605,0);
+      shadow.position.set(x,y-(i===5 ? .427 : .405),-.4);
+      renderer.render(scene,camera);
+    });
+    return;
+  }
   if (detail) {
     owl.group.rotation.y = T.MathUtils.degToRad(angle);
     owl.group.position.set(.03*Math.sin(owl.group.rotation.y),-.703,0);
