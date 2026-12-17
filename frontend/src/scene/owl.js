@@ -217,7 +217,22 @@ function buildBody(body,fabric) {
     add(stuffed(.034,.106,.034,-.16,.9,24),i%2 ? 0xd28e60 : 0xdd9d6f,
       i*.039,.085+.004*i*i,-.261+.006*i*i,.96,-i*.24,i*.26);
   }
-  for (const row of [-1,0,1]) {
+  // 肩胛羽贴着背部弧面铺开，前翼抬起时仍覆盖肩根。
+  for (const side of sides) {
+    for (const row of [0,1]) {
+      for (let i=0;i<6-row;i++) {
+        const a = (i+row*.5)*.227-.345;
+        const quill = stuffed(.027,.081-.018*row+.008*Math.sin(i*1.4),.041,.22,.92,16);
+        quill.rotateX(.58+a*.24).rotateZ(side*.025).rotateY(side*a);
+        const x = (.24+.014*row)*Math.cos(a);
+        const z = -(.21+.013*row)*Math.sin(a);
+        add(quill,row ? 0xc98253 : 0xd9996b,side*x,.169+.059*row+.037*a,z);
+      }
+    }
+  }
+  // 内折的围巾衬里填满领口，俯视转头时遮住肩颈间隙。
+  add(stuffed(.217,.044,.201,0,.64),0x85865a,0,.32,0);
+  for (const row of [-1,1]) {
     add(knitRow(row,0),0x73744e,0,0,0);
     for (const strand of sides) {
       add(knitRow(row,strand),strand > 0 ? 0x949365 : 0xa09c70,0,0,0);
@@ -225,19 +240,24 @@ function buildBody(body,fabric) {
   }
   // 后颈的三角巾沿背部下垂。
   for (let i=-7;i<=7;i++) {
-    const h = .064-Math.abs(i)*.006;
-    const z = -.216+i*i*.00094;
-    oval(0x798355,i*.021,.283-h,z,.017,h+.015,.017);
+    const h = .054-Math.abs(i)*.006;
+    const z = -.194+i*i*.00094;
+    oval(0x798355,i*.021,.298-h,z,.017,h+.015,.017);
     for (let j=0;j<Math.ceil(h*100);j++) {
-      oval(0x919969,i*.021,.279-j*.019,z-.014,.008,.015,.007,i%2 ? .56 : -.56,0,0,8);
+      oval(0x919969,i*.021,.294-j*.019,z-.014,.008,.015,.007,i%2 ? .56 : -.56,0,0,8);
     }
   }
   for (const s of sides) {
-    add(stuffed(.032,.064,.015,.2,.83,20),0x818f5d,s*.033,.24,.222,0,0,s*.47);
+    const end = stuffed(.034,.062,.013,.02,.55,20);
+    add(end,0x8d9460,s*.023,s>0 ? .237 : .254,s>0 ? .231 : .214,0,0,s*.59);
   }
-  oval(0xe0a259,0,.307,.248,.036,.036,.013);
-  add(new T.TorusGeometry(.032,.004,8,32),0xffcb78,0,.307,.259);
-  for (const s of sides) oval(0x6c4126,0,.307,.262,.0035,.018,.003,s*.78);
+  oval(0xc37b38,0,.307,.248,.039,.039,.013);
+  oval(0xefa952,0,.307,.255,.034,.034,.011);
+  add(new T.TorusGeometry(.032,.004,8,32),0xffcb78,0,.307,.266);
+  for (const s of sides) {
+    for (const t of sides) oval(0x61391c,s*.011,.307+t*.011,.266,.005,.005,.002);
+    oval(0x573319,0,.307,.269,.0035,.017,.003,s*.78);
+  }
   finish(16000);
 }
 

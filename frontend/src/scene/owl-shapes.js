@@ -147,10 +147,10 @@ export function knitRow(row, strand) {
     const x = Math.sin(a), z = Math.cos(a);
     const pinch = Math.max(0,z)**16;
     const fall = .015*pinch + .011*Math.max(0,-z)**6;
-    const turn = 45*a + row*.9;
+    const turn = 60*a + row*.9;
     const offset = yarn ? .014+.005*strand*Math.sin(turn) : 0;
     const r = .224+offset+.004*Math.cos(3*a+row);
-    const y = .322+row*(.03-.009*pinch)-fall+.004*Math.sin(2*a+row)
+    const y = .315+row*(.017-.007*pinch)-fall+.004*Math.sin(2*a+row)
       + .009*strand*Math.cos(turn);
     points.push(new T.Vector3(r*x, y, (.927*r+.012*pinch)*z));
   }
