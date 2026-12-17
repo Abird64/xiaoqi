@@ -358,14 +358,15 @@ function setPartnerFade(target) {
   if (target >= 1) {
     list.forEach((m) => {
       if (m.userData._wasTransparent !== undefined) m.transparent = m.userData._wasTransparent;
-      m.opacity = 1;
+      m.opacity = m.userData._baseOpacity ?? m.opacity;
       m.needsUpdate = true;
     });
   } else {
     list.forEach((m) => {
       if (m.userData._wasTransparent === undefined) m.userData._wasTransparent = m.transparent;
       m.transparent = true;
-      m.opacity = target;
+      m.userData._baseOpacity ??= m.opacity;
+      m.opacity = target * m.userData._baseOpacity;
       m.needsUpdate = true;
     });
   }

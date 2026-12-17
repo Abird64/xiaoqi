@@ -42,8 +42,8 @@ owl.update(4);
 shadow.visible = !detail;
 const head = owl.group.getObjectByName('owl-head');
 const body = head.parent;
-body.rotation.set(0,0,0);
-head.rotation.set(0,0,0);
+if (detail || !params.has("state")) body.rotation.set(0,0,0);
+if (detail || !params.has("state")) head.rotation.set(0,0,0);
 function render() {
   renderer.setSize(innerWidth,innerHeight);
   const half = detail ? Math.max(.235,.34*innerHeight/innerWidth) : Math.max(.5,1.12*innerHeight/innerWidth);

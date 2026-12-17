@@ -186,3 +186,28 @@ test('同到的喝水和起身提醒按顺序执行，离座取消后续动作',
   owl.update(1.3);
   assert.ok(Math.abs(wing.rotation.z)<.01);
 });
+
+test('小栖从伏案转到喝水时液面保持水平，手中杯与桌杯独立', () => {
+  const owl = createOwl();
+  owl.setState('desk_hunch');
+  owl.update(3);
+  owl.setState('drinking');
+  const cup = owl.group.getObjectByName('owl-cup');
+  const surface = cup.getObjectByName('held-mug-surface');
+  const water = cup.getObjectByName('held-mug-water');
+  assert.equal(cup.getObjectByName('mug-water'),undefined);
+  const point = new Vector3();
+  for (let frame=0;frame<30;frame++) {
+    owl.update(1/30);
+    owl.group.updateMatrixWorld();
+    const height = surface.getWorldPosition(new Vector3()).y;
+    for (const mesh of [surface,water]) {
+      const p = mesh.geometry.attributes.position;
+      for (let i=0;i<p.count;i++) {
+        if (mesh === water && p.getY(i)<0) continue;
+        point.fromBufferAttribute(p,i).applyMatrix4(mesh.matrixWorld);
+        assert.ok(Math.abs(point.y-height) < (mesh === water ? .0004 : 1e-6));
+      }
+    }
+  }
+});

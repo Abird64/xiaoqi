@@ -1,3 +1,4 @@
+import { heldGlass } from './glass.js';
 import { makeUpperLid } from './owl-lid.js';
 import { pile } from './owl-fleece.js';
 import { cornea, eyeX, eyeY, eyeWidth, eyeHeight, knitRow, plume, skull, crownHeight, stuffed, cord, mask, maskPoint, faceDepth, beak } from './owl-shapes.js';
@@ -325,11 +326,9 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
   buildBody(body,fabric);
   const {eyes,face} = buildHead(head,fabric);
   const wings = sides.map(s=>buildWing(body,s,fabric));
-  const cup = joint(body,'owl-cup',0,.31,.284);
-  const mug = plush(cup,fabric);
-  mug.add(new T.CylinderGeometry(.064,.05,.126,24),0x96c3bf,0,0,0);
-  mug.add(new T.TorusGeometry(.062,.005,8,24),cream,0,.063,0,Math.PI/2);
-  mug.finish();
+  const cup = joint(body,'owl-cup',0,.31,.355);
+  const sipTilt = -.28;
+  cup.add(heldGlass(sipTilt));
   let state = 'upright';
   const pose = {...poses.upright};
   const keys = Object.keys(pose);
@@ -421,10 +420,11 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
       const wrist = wing.getObjectByName('flight-feathers');
       wrist.rotation.y = T.MathUtils.lerp(wrist.rotation.y,1.45,point);
     }
+    cup.rotation.x = sipTilt-body.rotation.x;
     cup.visible = pose.sip>.1;
     cup.scale.setScalar(pose.sip);
-    cup.position.y = .24+.127*pose.sip+.005*wave;
-    cup.rotation.x = -.28*pose.sip;
+    cup.position.y = .24+.137*pose.sip+.003*wave;
+
   }
   update(0);
   return {group,update,setDetail,remind,getState:()=>state,getPose:()=>({...pose}),setState(next) {
