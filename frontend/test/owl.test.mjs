@@ -109,3 +109,25 @@ test('默认布局中双翼交替落在键帽上，首帧时间回退不会反�
     for (const y of lowest) assert.ok(Math.abs(y-.637)<.006, state+' '+y);
   }
 });
+
+test('不同闭合程度下眼睑上沿和两个眼角均收进头壳', async () => {
+  const {faceDepth} = await import('../src/scene/owl-shapes.js');
+  const owl = createOwl();
+  owl.setState('slouch');
+  for (let frame=0;frame<12;frame++) {
+    owl.update(.05);
+    for (const side of [-1,1]) {
+      const eye = owl.group.getObjectByName('eye'+side);
+      const lid = eye.getObjectByName('upper-lid');
+      assert.ok(lid.visible);
+      const p = lid.geometry.attributes.position;
+      const cols = lid.geometry.parameters.widthSegments;
+      for (let i=0;i<p.count;i++) {
+        const column = i%(cols+1);
+        if (i>cols && column!==0 && column!==cols) continue;
+        const z = faceDepth(eye.position.x+p.getX(i),eye.position.y+p.getY(i));
+        assert.ok(p.getZ(i)<z);
+      }
+    }
+  }
+});

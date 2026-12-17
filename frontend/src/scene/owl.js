@@ -1,5 +1,6 @@
+import { makeUpperLid } from './owl-lid.js';
 import { pile } from './owl-fleece.js';
-import { knitRow, plume, skull, crownHeight, stuffed, cord, mask, maskPoint, faceDepth, beak } from './owl-shapes.js';
+import { cornea, eyeX, eyeY, eyeWidth, eyeHeight, knitRow, plume, skull, crownHeight, stuffed, cord, mask, maskPoint, faceDepth, beak } from './owl-shapes.js';
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -102,8 +103,7 @@ function buildHead(head, fabric) {
       add(feather,i%2 ? 0xae6d49 : 0xb77550,
         s*.259*Math.cos(a),-.043-.019*Math.cos(a*2),.235*Math.sin(a));
     }
-    const eye = joint(head,'eye'+s,s*.111,-.001,.237);
-    eye.rotation.y = s*.38;
+    const eye = joint(head,'eye'+s,s*eyeX,eyeY,0);
     const iris = plush(eye,glass);
     // 虹膜、瞳孔与上眼睑共用球面，侧看不会产生悬空的黑线。
     const lens = new T.SphereGeometry(1,56,40);
@@ -112,6 +112,8 @@ function buildHead(head, fabric) {
     const amber = new T.Color(0xcd8b48), espresso = new T.Color(0x45291f);
     for (let i=0; i<xyz.count; i++) {
       const x = xyz.getX(i), y = xyz.getY(i);
+      const u = x*eyeWidth, v = y*eyeHeight;
+      xyz.setXYZ(i,u,v,cornea(s*eyeX+u,eyeY+v,xyz.getZ(i)));
       const r = Math.hypot(x+.07*s,y-.058);
       const c = espresso.clone().lerp(amber,T.MathUtils.smoothstep(r,.78,.83));
       // 朝上的角膜映出一层柔和窗光。
@@ -122,23 +124,33 @@ function buildHead(head, fabric) {
       pigments.push(c.r,c.g,c.b);
     }
     lens.setAttribute('color',new T.Float32BufferAttribute(pigments,3));
-    iris.add(lens.scale(.053,.054,.028),0xffffff,0,0,0);
+    lens.computeVertexNormals();
+    iris.add(lens,0xffffff,0,0,0);
     iris.finish().castShadow = false;
     const glints = plush(eye,shine);
-    glints.oval(0xfff2df,-s*.015,.024,.024,.008,.008,.003);
-    glints.oval(0xf7e0bf,.018,-.012,.026,.0028,.0028,.002);
+    for (const [gx,gy,radius] of [[-s*.015,.024,.008],[.018,-.012,.0028]]) {
+      const spot = new T.CircleGeometry(radius,20);
+      const pos = spot.attributes.position;
+      for (let i=0;i<pos.count;i++) {
+        const x = gx+pos.getX(i), y = gy+pos.getY(i);
+        const z = Math.sqrt(1-(x/eyeWidth)**2-(y/eyeHeight)**2);
+        pos.setXYZ(i,x,y,cornea(s*eyeX+x,eyeY+y,z)+.00035);
+      }
+      glints.add(spot,0xfff2df,0,0,0);
+    }
     glints.finish().castShadow = false;
-    const lid = joint(head,'lid'+s,s*.111,-.001,.253);
-    lid.rotation.y = s*.38;
+    const lid = joint(head,'lid'+s,s*eyeX,eyeY,0);
     const line = plush(lid,glass);
-    const arc = [[-.044,0,-.004],[-.022,.014,.001],[0,.018,.004],
-      [.022,.014,.001],[.044,0,-.004]];
+    const arc = [-1,-.5,0,.5,1].map(t=>{
+      const x = .044*t, y = .018*(1-t*t);
+      return [x,y,faceDepth(s*eyeX+x,eyeY+y)+.023];
+    });
     line.add(cord(arc,.0048),0x45271e,0,0,0);
     for (const [x,y,z] of [arc[0],arc[4]]) {
       line.oval(0x45271e,x,y,z,.0048,.0048,.0048,0,0,0,8);
     }
     line.finish().castShadow = false;
-    eyes.push({eye,lid});
+    eyes.push({eye,lid,lower:makeUpperLid(eye,fabric,s)});
   }
   for (let i=-10;i<6;i++) {
     const y = i*.014;
@@ -146,8 +158,20 @@ function buildHead(head, fabric) {
       0xe7b080,0,0,0);
   }
   add(beak(),gold,0,-.029,.268);
-  finish(30000);
-  return eyes;
+  // 闭眼后让绒布舒展回平顺的脸盘，连同短绒一起抬起，避免留下两个凹坑。
+  const face = finish(30000);
+  const {position} = face.geometry.attributes;
+  const delta = new T.BufferAttribute(new Float32Array(position.count*3),3);
+  for (let i=0;i<position.count;i++) {
+    const x = position.getX(i), y = position.getY(i);
+    const r = Math.hypot((Math.abs(x)-eyeX)/eyeWidth,(y-eyeY)/eyeHeight);
+    if (r>1.31 || position.getZ(i)<faceDepth(x,y)+.006) continue;
+    delta.setZ(i,.01*(1-T.MathUtils.smoothstep(r,.65,1.31)));
+  }
+  face.geometry.morphAttributes.position = [delta];
+  face.geometry.morphTargetsRelative = true;
+  face.updateMorphTargets();
+  return {eyes,face};
 }
 
 function buildBody(body,fabric) {
@@ -243,7 +267,7 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
   const body = joint(group,'owl-body',0,.2,0);
   const head = joint(body,'owl-head',0,.508,0);
   buildBody(body,fabric);
-  const eyes = buildHead(head,fabric);
+  const {eyes,face} = buildHead(head,fabric);
   const wings = sides.map(s=>buildWing(body,s,fabric));
   const cup = joint(body,'owl-cup',0,.31,.284);
   const mug = plush(cup,fabric);
@@ -285,9 +309,10 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
       .055*Math.sin(time*1.1)+.15*glance+.095*pose.rest);
     const blink = 1-T.MathUtils.smoothstep(Math.abs(time%4.7-3.6),.03,.14);
     const closed = Math.max(blink,stretch,pose.sip);
-    for (const {eye,lid} of eyes) {
+    face.morphTargetInfluences[0] = closed >= .65 ? 1 : 0;
+    for (const {eye,lid,lower} of eyes) {
       eye.visible = closed < .65;
-      eye.scale.y = (1-.48*pose.rest)*(1-closed);
+      lower(pose.rest,closed);
       lid.visible = !eye.visible;
       lid.scale.y = pose.sip > .5 ? -1 : 1;
     }
@@ -295,7 +320,7 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
     wings.forEach((wing,i)=>{
       const tapping = (idle || state==='desk_hunch') ? Math.sin(time*11+i*Math.PI)*.035 : 0;
       wing.rotation.order = 'ZYX';
-      wing.scale.y = 1.29 - .29*pose.away - .11*pose.sip;
+      wing.scale.y = 1.04 + .25*typing + .14*pose.sip;
       wing.position.z = .051+.025*typing*(1-T.MathUtils.smoothstep(pose.lean,.04,.25));
       wing.getObjectByName("flight-feathers").rotation.y = -sides[i]*(1.52*typing + .14);
       wing.rotation.x = -(pose.reach+tapping)*(1-stretch);

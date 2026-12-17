@@ -56,18 +56,29 @@ const outline = new T.CatmullRomCurve3([
   [.234,-.022],[.218,-.092],[.17,-.13],[.092,-.155],[0,-.166],
 ].map(([x,y])=>new T.Vector3(x,y,0)));
 
+// 眼球、眼睑与高光全部以脸盘为基准。眼白外沿埋入眼窝，角膜仅微微隆起。
+export const eyeX = .111;
+export const eyeY = -.001;
+export const eyeWidth = .053;
+export const eyeHeight = .054;
+export function cornea(x,y,z) {
+  return faceDepth(x,y) + .012 + .009*z;
+}
+
 export function maskPoint(t,r=1) {
   const v = outline.getPoint(Math.abs(t));
   const x = Math.sign(t)*v.x*r;
   const y = -.041+(v.y+.041)*r;
-  const socket = ((Math.abs(x)-.111)/.063)**2+((y+.001)/.065)**2;
-  const z = faceDepth(x,y)+.028*Math.sqrt(1-r*r)-.014*Math.exp(-socket);
+  const distance = Math.hypot((Math.abs(x)-eyeX)/eyeWidth,(y-eyeY)/eyeHeight);
+  const cushion = .028*Math.sqrt(1-r*r);
+  const rim = T.MathUtils.smoothstep(distance,.83,1.31);
+  const z = faceDepth(x,y)+T.MathUtils.lerp(.013,cushion,rim);
   return new T.Vector3(x,y,z);
 }
 
 export function mask() {
   const vertices = [], indices = [], uv = [];
-  const rows = 32, cols = 112;
+  const rows = 56, cols = 160;
   for (let i=0;i<=rows;i++) {
     const r = Math.sin(i/rows*Math.PI/2);
     for (let j=0;j<cols;j++) {

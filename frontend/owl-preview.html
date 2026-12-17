@@ -34,6 +34,14 @@ const shadow = new T.Mesh(new T.PlaneGeometry(.76,.064),
 scene.add(shadow);
 const owl = createOwl({height:1,reducedMotion:true});
 scene.add(owl.group);
+const params = new URLSearchParams(location.search);
+const detail = params.has('angle');
+const angle = Number(params.get('angle')) || 0;
+if (params.has('state')) {
+  owl.setState(params.get('state'));
+  owl.update(4);
+}
+shadow.visible = !detail;
 const head = owl.group.getObjectByName('owl-head');
 const body = head.parent;
 body.rotation.set(0,0,0);
@@ -47,7 +55,7 @@ for (const s of [-1,1]) {
 }
 function render() {
   renderer.setSize(innerWidth,innerHeight);
-  const half = Math.max(.5,1.12*innerHeight/innerWidth);
+  const half = detail ? Math.max(.235,.34*innerHeight/innerWidth) : Math.max(.5,1.12*innerHeight/innerWidth);
   camera.top = half;
   camera.bottom = -half;
   camera.right = half*innerWidth/innerHeight;
@@ -55,6 +63,12 @@ function render() {
   camera.updateProjectionMatrix();
   renderer.autoClear = false;
   renderer.clear();
+  if (detail) {
+    owl.group.rotation.y = T.MathUtils.degToRad(angle);
+    owl.group.position.set(.03*Math.sin(owl.group.rotation.y),-.703,0);
+    renderer.render(scene,camera);
+    return;
+  }
   [0,Math.PI/2,Math.PI].forEach((angle,i)=>{
     owl.group.rotation.y = angle;
     owl.group.position.set((i-1)*.76,-.605,0);
