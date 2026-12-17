@@ -34,16 +34,21 @@ const shadow = new T.Mesh(new T.PlaneGeometry(.76,.064),
 scene.add(shadow);
 const params = new URLSearchParams(location.search);
 const joy = params.has("joy");
-const owl = createOwl({height:1,reducedMotion:!joy});
+const stepping = params.get("state")==="away" && params.has("walk");
+const owl = createOwl({height:1,reducedMotion:!joy && !stepping});
 scene.add(owl.group);
 const detail = params.has('angle');
 const angle = Number(params.get('angle')) || 0;
 owl.setState(params.get('state') || 'unknown');
-owl.update(4);
+owl.update(stepping ? .775*(1+T.MathUtils.clamp(Number(params.get("walk")) || 0,0,1)) : 4);
 if (joy) { owl.celebrate(); owl.update(.6); }
 shadow.visible = !detail;
 const head = owl.group.getObjectByName('owl-head');
 const body = head.parent;
+if (owl.getState()==="away") {
+  body.position.set(0,.244,0);
+  body.rotation.y = 0;
+}
 if (detail || !params.has("state")) body.rotation.set(0,0,0);
 if (detail || !params.has("state")) head.rotation.set(0,0,0);
 function render() {
@@ -65,7 +70,7 @@ function render() {
   [0,Math.PI/2,Math.PI].forEach((angle,i)=>{
     owl.group.rotation.y = angle;
     owl.group.position.set((i-1)*.76,-.605,0);
-    shadow.position.set(owl.group.position.x,-.405,-.4);
+    shadow.position.set(owl.group.position.x,owl.getState()==="away" ? -.427 : -.405,-.4);
     renderer.render(scene,camera);
   });
 }

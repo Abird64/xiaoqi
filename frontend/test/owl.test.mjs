@@ -229,3 +229,41 @@ test('庆祝表情短暂出现，计时结束或开始喝水时恢复',()=>{
   owl.update(.1);
   assert.ok(!jaw.visible && !spark.visible);
 });
+
+test('离座落地后支撑脚不滑动，中途返回恢复座位',()=>{
+  const owl = createOwl();
+  owl.group.position.y = .25;
+  const body = owl.group.getObjectByName('owl-body');
+  const feet = [-1,1].map(s=>body.getObjectByName('foot'+s));
+  const start = body.position.clone();
+  owl.setState('away');
+  owl.update(.775);
+  for (let step=0;step<4;step++) {
+    const foot = feet[1-step%2];
+    const anchor = foot.getWorldPosition(new Vector3());
+    for (let frame=0;frame<10;frame++) {
+      owl.update(.775/40);
+      const p = foot.getWorldPosition(new Vector3());
+      assert.ok(p.distanceTo(anchor)<.001);
+      const mesh = foot.children[0];
+      mesh.updateWorldMatrix(true,false);
+      const positions = mesh.geometry.attributes.position;
+      const vertex = new Vector3();
+      let floor = Infinity;
+      for (let i=0;i<positions.count;i++) {
+        vertex.fromBufferAttribute(positions,i).applyMatrix4(mesh.matrixWorld);
+        floor = Math.min(floor,vertex.y);
+      }
+      assert.ok(floor >= 0 && floor < .005);
+    }
+  }
+  owl.setState('upright');
+  owl.update(.45);
+  const halfway = body.position.clone();
+  owl.setState('away');
+  owl.update(.01);
+  assert.ok(body.position.distanceTo(halfway)<.015);
+  owl.setState('upright');
+  owl.update(2);
+  assert.ok(start.distanceTo(body.position)<.001);
+});

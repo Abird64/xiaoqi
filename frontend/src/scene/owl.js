@@ -243,13 +243,17 @@ function buildBody(body,fabric) {
       add(cord(path,.0025,8),0xedc89f,0,0,0);
     }
   }
-  for (const s of sides) {
-    add(stuffed(.062,.047,.051,-.08,.68,24,true),gold,s*.115,.046,.177);
+  const feet = sides.map(s=>{
+    const foot = joint(body,'foot'+s,s*.115,0,.177);
+    const pad = plush(foot,fabric);
+    pad.add(stuffed(.062,.047,.051,-.08,.68,24,true),gold,0,.046,0);
     for (let i=-1;i<=1;i++) {
-      add(stuffed(.026,.055-.005*Math.abs(i),.039,-.09,.75,24,true),gold,
-        s*(.115+i*.035),.053,.197,-.23,0,-s*i*.25);
+      pad.add(stuffed(.026,.055-.005*Math.abs(i),.039,-.09,.75,24,true),gold,
+        s*i*.035,.053,.02,-.23,0,-s*i*.25);
     }
-  }
+    pad.finish();
+    return foot;
+  });
   // 尾根埋入后腰，下层贴近坐面，中层向后翘，外层在背面展开。
   for (const s of sides) {
     add(stuffed(.045,.095,.029,0,.9,24),0xb77550,
@@ -303,6 +307,7 @@ function buildBody(body,fabric) {
     oval(0x573319,0,.307,.269,.0035,.017,.003,s*.78);
   }
   finish(16000);
+  return feet;
 }
 
 function buildWing(body,s,fabric) {
@@ -346,7 +351,7 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
   const fabric = fleece();
   const body = joint(group,'owl-body',0,.2,0);
   const head = joint(body,'owl-head',0,.508,0);
-  buildBody(body,fabric);
+  const feet = buildBody(body,fabric);
   const {eyes,face,jaw} = buildHead(head,fabric);
   const wings = sides.map(s=>buildWing(body,s,fabric));
   const cup = joint(body,'owl-cup',0,.31,.355);
@@ -368,6 +373,7 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
       mesh.geometry.setDrawRange(0,base+3*Math.round(count*fraction));
     }
   }
+  let travel = 0;
   let time = 0, stretch = 0, glance = 0;
   // 桌杯位于伙伴局部左前方。先转头，再伸翼，整个手势独立于协议姿态。
   const pointDuration = 2.45;
@@ -404,8 +410,36 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
     stretch += (goal-stretch)*k;
     glance += ((idle && time%17 < 3 ? Math.sin(Math.PI*(time%17)/3)**2 : 0) - glance)*k;
     const wave = Math.sin(time*2.3);
-    body.position.set(.81*pose.away,.2-.41*pose.away+.21*Math.sin(Math.PI*pose.away),-.03-.40*pose.away);
-    body.rotation.set(pose.lean-.11*stretch,1.08*pose.away,0);
+    // 前半程跳离座垫，后半程沿窗边交替迈步。反向沿原路返回，支持中途切换。
+    travel = reducedMotion ? poses[state].away
+      : T.MathUtils.clamp(travel+(state==='away' ? dt : -dt)/1.55,0,1);
+    const hop = Math.min(1,travel*2);
+    const walk = Math.max(0,travel*2-1);
+    const stride = Math.sin(4*Math.PI*walk);
+    const bob = .014*stride*stride;
+    const distance = Math.hypot(.26,.27);
+    const lift = .21*Math.sin(Math.PI*hop);
+    const drop = T.MathUtils.smoothstep(hop,.5,1);
+    const turn = T.MathUtils.smoothstep(hop,.3,1);
+    body.position.set(.55*hop+.26*walk,.2-.344*drop+lift+bob,
+      -.03-.13*T.MathUtils.smoothstep(hop,.45,1)-.27*walk);
+    body.rotation.set((pose.lean-.11*stretch)*(1-turn),Math.atan2(.26,-.27)*turn,.045*stride);
+    feet.forEach((foot,i)=>{
+      // 四个支撑区间，每只脚只在自己的摆动期前移，首尾各收半步。
+      const phase = T.MathUtils.clamp(walk*4-i,0,3);
+      const swing = Math.sin(Math.PI*phase);
+      const step = Math.max(0,swing);
+      const first = i ? .625 : .375;
+      const planted = first*T.MathUtils.smoothstep(phase,0,1)
+        + (1-first)*T.MathUtils.smoothstep(phase,2,3);
+      // 抵消身体摇摆，支撑脚在世界空间保持不动。
+      const x = sides[i]*.115, y = -.047*drop+.026*step-bob;
+      const roll = body.rotation.z;
+      foot.position.x = x*Math.cos(roll)+y*Math.sin(roll);
+      foot.position.y = y*Math.cos(roll)-x*Math.sin(roll);
+      foot.position.z = .177-.100*turn+distance*(planted-walk);
+      foot.rotation.set(.65*turn-.48*step,0,-roll,"ZXY");
+    });
     head.position.y = .508+.003*wave+.009*stretch;
     head.rotation.set(pose.pitch-.18*stretch,pose.yaw-.57*glance,
       .055*Math.sin(time*1.1)+.15*glance+.095*pose.rest);
@@ -415,6 +449,7 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
     const joy = T.MathUtils.smoothstep(joyAge,0,.24)*(1-T.MathUtils.smoothstep(joyAge,1.35,1.8))*(1-look);
     head.rotation.x -= .12*joy;
     head.rotation.z += .09*joy;
+    head.rotation.y -= 1.16*turn;
     const blink = 1-T.MathUtils.smoothstep(Math.abs(time%4.7-3.6),.03,.14);
     const closed = Math.max(blink,stretch,pose.sip);
     jaw.scale.y = Math.max(.05,joy);
