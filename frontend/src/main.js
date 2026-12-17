@@ -73,7 +73,7 @@ const viewer = createViewer(canvas, {
 });
 
 // ---- 房间 ----
-const study = params.get('art') === '1';
+const study = params.has('art') ? params.get('art') === '1' : params.get('studio') !== '1';
 const room = createRoom({ grid: study ? params.get('grid') === '1' : params.get('grid') !== '0' });
 if (study) {
   styleStudy(room);

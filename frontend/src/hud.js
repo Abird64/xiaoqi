@@ -41,6 +41,14 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
       ${TOOLS.map(([id, label]) => `<button class="hud-tool" type="button" data-tool="${id}">${label}</button>`).join('')}
     </div>
     <section class="hud-summary" aria-label="今日健康">
+      <header class="hud-brand">
+        <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#527668" d="M12 21C4 21 2 16 2 9q11 0 10 12"/>
+          <path fill="#93a66c" d="M13 18Q11 4 22 3q1 12-9 15"/>
+        </svg>
+        <strong>小栖</strong>
+        <span data-hud="connection">未连接</span>
+      </header>
       <div class="hud-steps" data-hud="steps" data-tone="idle">
         <span class="hud-steps-label">今日步数</span>
         <span class="hud-steps-row">
@@ -67,7 +75,7 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
 
     <!-- 物件浮卡（界面原型：相机=隐私快捷卡，镜子=校准入口；轻量浮层，不是页面） -->
     <div class="hud-card" data-hud="card-privacy" hidden>
-      <header>小相机 · 摄像头状态（UC-10）</header>
+      <header>小相机 · 摄像头状态</header>
       <ul>
         <li>摄像头画面：<b>不落盘 · 不上传</b></li>
         <li>姿态：仅关键点数值，不存图像</li>
@@ -76,7 +84,7 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
       <p class="hud-card-note">明细在电脑屏 ·「隐私」标签（点显示器）</p>
     </div>
     <div class="hud-card" data-hud="card-calibrate" hidden>
-      <header>镜子 · 坐姿校准（UC-07）</header>
+      <header>镜子 · 坐姿校准</header>
       <p class="hud-card-state" data-hud="calibrate-state">读取校准状态…</p>
       <div class="hud-card-actions">
         <button type="button" class="hud-card-btn" data-hud="calibrate-btn">重新校准</button>
@@ -86,7 +94,7 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
     </div>
     <!-- 水杯卡（UC-03）：点击水杯 = 看今日数据；「记一杯」是卡内显式动作 -->
     <div class="hud-card" data-hud="card-drink" hidden>
-      <header>水杯 · 今日喝水（UC-03）</header>
+      <header>水杯 · 今日喝水</header>
       <p class="hud-card-state" data-hud="drink-count">今日喝水：—</p>
       <p class="hud-card-state" data-hud="drink-last" hidden></p>
       <div class="hud-card-actions">
@@ -100,6 +108,7 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
   `;
   document.body.appendChild(root);
 
+  const connectionEl = root.querySelector('[data-hud="connection"]');
   const toolbarEl = root.querySelector('[data-hud="toolbar"]');
   const stepsEl = root.querySelector('[data-hud="steps"]');
   const stepsValueEl = root.querySelector('[data-hud="steps-value"]');
@@ -248,6 +257,8 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
     },
     /** 是否已连上数据源（XQ-006 接 WS 后调用；当前只切样式类） */
     setConnected(connected) {
+      const label = connected ? '已连接' : '未连接';
+      if (connectionEl.textContent !== label) connectionEl.textContent = label;
       partnerEl.classList.toggle('is-live', Boolean(connected));
     },
     /**
