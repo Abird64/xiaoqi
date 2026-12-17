@@ -51,20 +51,29 @@ function plush(parent, material) {
 function fleece() {
   const pixels = new Uint8Array(256*256*4);
   let seed = 47;
-  for (let i=0; i<pixels.length; i+=4) {
+  const grain = new Float32Array(256*256);
+  for (let i=0;i<grain.length;i++) {
     seed = (Math.imul(seed,1664525)+1013904223) >>> 0;
-    pixels.fill(145+(seed>>>26)*1.74,i,i+3);
+    grain[i] = seed/4294967296-.5;
+  }
+  // 相邻纤维成簇，沿布纹略微拉长。
+  const at = (x,y)=>grain[(x&255)+256*(y&255)];
+  for (let y=0;y<256;y++) for (let x=0;x<256;x++) {
+    const i = (y*256+x)*4;
+    const tuft = at(x,y)*.9 + .36*(at(x,y-1)+at(x,y+1)) +
+      .21*(at(x-1,y)+at(x+1,y));
+    pixels.fill(T.MathUtils.clamp(208+tuft*114,127,255),i,i+3);
     pixels[i+3] = 255;
   }
   const map = new T.DataTexture(pixels,256,256);
   map.wrapS = map.wrapT = T.RepeatWrapping;
-  map.repeat.set(2,1);
+  map.repeat.set(3,1.5);
   map.generateMipmaps = true;
   map.minFilter = T.LinearMipmapLinearFilter;
   map.magFilter = T.LinearFilter;
   map.needsUpdate = true;
   return new T.MeshPhysicalMaterial({
-    vertexColors:true, roughness:1, map, bumpMap:map, bumpScale:.0035,
+    vertexColors:true, roughness:1, map, bumpMap:map, bumpScale:.004,
     sheen:.48, sheenColor:0xffdcc0, sheenRoughness:.85,
   });
 }
@@ -115,12 +124,12 @@ function buildHead(head, fabric) {
       const u = x*eyeWidth, v = y*eyeHeight;
       xyz.setXYZ(i,u,v,cornea(s*eyeX+u,eyeY+v,xyz.getZ(i)));
       const r = Math.hypot(x+.07*s,y-.058);
-      const c = espresso.clone().lerp(amber,T.MathUtils.smoothstep(r,.78,.83));
+      const c = espresso.clone().lerp(amber,T.MathUtils.smoothstep(r,.72,.89));
       // 朝上的角膜映出一层柔和窗光。
       const reflection = T.MathUtils.smoothstep(y,.06,.45) * Math.max(0,1-x*x);
       c.addScalar(.026*reflection);
       c.multiplyScalar(1-.81*T.MathUtils.smoothstep(y,-.25,.8));
-      if (y>.33 && Math.hypot(x,y+.1)>.99) c.setHex(0x41241b);
+      c.lerp(espresso,T.MathUtils.smoothstep(y,.3,.45)*T.MathUtils.smoothstep(Math.hypot(x,y+.1),.93,1.02));
       pigments.push(c.r,c.g,c.b);
     }
     lens.setAttribute('color',new T.Float32BufferAttribute(pigments,3));

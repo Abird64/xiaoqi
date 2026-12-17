@@ -1,9 +1,17 @@
 import * as T from 'three';
 
+// 统一经纬网的绒布密度，让小羽片也能保留可见的绒簇。
+function fleeceUV(geometry,w,h,d) {
+  const uv = geometry.attributes.uv;
+  const u = Math.hypot(w,d)/.37, v = h/.22;
+  for (let i=0;i<uv.count;i++) uv.setXY(i,uv.getX(i)*u,uv.getY(i)*v);
+}
+
 // 用经纬网生成对称的填充玩偶曲面。纵向比横向更扁，下半部更饱满。
 export function stuffed(w,h,d, taper=0, power=.85, segments=48) {
   const geo = new T.SphereGeometry(1,segments,segments/2);
   const p = geo.attributes.position;
+  fleeceUV(geo,w,h,d);
   const pow = v => Math.sign(v)*Math.abs(v)**power;
   for (let i=0; i<p.count; i++) {
     const y = pow(p.getY(i));
@@ -84,7 +92,7 @@ export function mask() {
     for (let j=0;j<cols;j++) {
       const p = maskPoint(2*j/cols-1,r);
       vertices.push(...p.toArray());
-      uv.push(p.x+.5,p.y+.5);
+      uv.push((p.x+.5)*.56,p.y+.5);
       if (i===0) continue;
       const a = i*cols+j, b = i*cols+(j+1)%cols;
       indices.push(a-cols,b,a,b-cols,b,a-cols);
@@ -113,6 +121,7 @@ export function beak() {
 // 羽片根部窄而薄，末端外翻。沿中轴压一道槽，两边呈弧形包住下层。
 export function plume(side, width, length, thickness, curl) {
   const geometry = new T.SphereGeometry(1, 20, 14);
+  fleeceUV(geometry,thickness,length,width);
   const p = geometry.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const root = p.getY(i);
