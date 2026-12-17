@@ -34,9 +34,9 @@ function plush(parent, material) {
   function oval(hex,x,y,z,w,h,d,rz=0,rx=0,ry=0,n=16) {
     add(new T.SphereGeometry(1,n,n/2).scale(w,h,d),hex,x,y,z,rx,ry,rz);
   }
-  function finish(fibers=0) {
+  function finish(fibers=0,trim) {
     const base = mergeGeometries(parts);
-    const geometry = fibers ? mergeGeometries([base,pile(base,fibers)]) : base;
+    const geometry = fibers ? mergeGeometries([base,pile(base,fibers,trim)]) : base;
     const mesh = new T.Mesh(geometry,material);
     if (fibers) mesh.userData.baseCount = base.index.count;
     mesh.castShadow = true;
@@ -98,19 +98,19 @@ function buildHead(head, fabric) {
       add(cord([p.toArray(),q.toArray()],.0014,2),0xf6c89c,0,0,0);
     }
     for (let i=0;i<3;i++) {
-      add(stuffed(.026,.069-i*.006,.035,.15,.91,20),
-        i===1 ? cinnamon : brown,s*(.135+i*.02),.247-i*.012,-.042+i*.017,
-        -.16,0,-s*(.29+i*.32));
+      add(stuffed(.026,.077-i*.009,.026,-.12,.91,20),
+        i===1 ? cinnamon : brown,s*(.121+i*.019),.257-i*.014,-.045+i*.019,
+        -.72,0,-s*(.60+i*.34));
       const x = s*(.15+i*.015), y = -.068+i*.006;
       oval(0xf19870,x,y,faceDepth(x,y)+.021,.0038,.011,.004,-s*.65,0,s*.5);
     }
     // 颊羽的长轴沿头部切线向后下方延伸，根部藏在头壳内。
-    for (let i=0; i<5; i++) {
-      const a = .54-i*.295;
-      const feather = stuffed(.028,.073,.044,.19,.91,24);
-      feather.rotateX(.68).rotateZ(s*.22).rotateY(-s*a);
+    for (let i=0; i<6; i++) {
+      const a = .52-i*.294;
+      const feather = stuffed(.017,.083-i*.001,.042,.07,.91,24);
+      feather.rotateX(.8-.033*i).rotateZ(s*.16).rotateY(-s*a);
       add(feather,i%2 ? 0xae6d49 : 0xb77550,
-        s*.259*Math.cos(a),-.043-.019*Math.cos(a*2),.235*Math.sin(a));
+        s*.265*Math.cos(a),-.031-.01*Math.cos(a*2),.239*Math.sin(a));
     }
     const eye = joint(head,'eye'+s,s*eyeX,eyeY,0);
     const iris = plush(eye,glass);
@@ -168,7 +168,12 @@ function buildHead(head, fabric) {
   }
   add(beak(),gold,0,-.029,.268);
   // 闭眼后让绒布舒展回平顺的脸盘，连同短绒一起抬起，避免留下两个凹坑。
-  const face = finish(30000);
+  // 眼窝和角膜的间距小于绒长，眼缘向外渐变修短。
+  const face = finish(30000,({x,y,z})=>{
+    if (z < .15) return 1;
+    const r = Math.hypot((Math.abs(x)-eyeX)/eyeWidth,(y-eyeY)/eyeHeight);
+    return T.MathUtils.smoothstep(r,1.1,1.36);
+  });
   const {position} = face.geometry.attributes;
   const delta = new T.BufferAttribute(new Float32Array(position.count*3),3);
   for (let i=0;i<position.count;i++) {

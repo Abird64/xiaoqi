@@ -34,7 +34,7 @@ function shadeFolds(geometry) {
 
 // 独立短绒三角片：跟随曲面法线，尖端沿重力方向略微下垂。
 // 合并到原网格，避免逐根绘制。固定随机序列以便多视图对比。
-export function pile(base, count) {
+export function pile(base, count, trim) {
   shadeFolds(base);
   let seed = 812;
   const random = () => {
@@ -50,18 +50,23 @@ export function pile(base, count) {
   for (let i=0;i<count;i++) {
     sampler.sample(p,n,tint,uv);
     tangent.set(random()-.5,random()-.5,random()-.5).cross(n).normalize();
-    const length = .002+random()*.004;
-    tint.multiplyScalar(.66+.67*random());
+    const length = (.0025+random()*.0055)*(trim ? trim(p) : 1);
+    tint.multiplyScalar(.73+.54*random());
     for (let j=0;j<3;j++) {
       const k = i*3+j;
       v.copy(p).addScaledVector(tangent,(j-1)*.00125);
       if (j===1) {
         v.addScaledVector(n,length);
-        v.y -= .002;
+        v.y -= length*.38;
+        v.addScaledVector(tangent,length*.38);
       } else v.addScaledVector(n,-.0006);
       v.toArray(positions,k*3);
       n.toArray(normals,k*3);
-      tint.toArray(colors,k*3);
+      // 根部藏在绒层暗部，末梢接收更多漫射光。
+      const light = j===1 ? 1.32 : .85;
+      colors[k*3] = tint.r*light;
+      colors[k*3+1] = tint.g*light;
+      colors[k*3+2] = tint.b*light;
       uv.toArray(uvs,k*2);
       indices.push(k);
     }
