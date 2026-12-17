@@ -347,14 +347,34 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
     }
   }
   let time = 0, stretch = 0, glance = 0;
+  // 桌杯位于伙伴局部左前方。先转头，再伸翼，整个手势独立于协议姿态。
+  const pointDuration = 2.45;
+  let cueStart = -Infinity, stretchStart = -Infinity;
+  function remind(kind) {
+    if (reducedMotion || state === 'away' || state === 'drinking') return;
+    // 同时到达时先指杯再伸展，不让两个动作争用左翼。
+    if (kind === 'water') {
+      cueStart = time;
+      if (time-stretchStart < 3) stretchStart = time+pointDuration;
+    } else if (kind === 'standup') {
+      stretchStart = Math.max(time,cueStart+pointDuration);
+    }
+  }
   function update(dt=1/60) {
     if (dt < 0) return; // 首帧时间戳可能早于场景组装完成时刻
     if (!reducedMotion) time += dt;
     const k = 1-Math.exp(-6*dt);
     for (const key of keys) pose[key] += (poses[state][key]-pose[key])*k;
+    const elapsed = time-cueStart;
+    const release = 1-T.MathUtils.smoothstep(elapsed,1.7,pointDuration);
+    const look = T.MathUtils.smoothstep(elapsed,0,.42)*release;
+    const point = T.MathUtils.smoothstep(elapsed,.18,.72)*release;
     const phase = (time+46)%53;
     const idle = state === 'upright';
-    const goal = idle && phase < 4 ? Math.sin(Math.PI*phase/4)**2 : 0;
+    const age = time-stretchStart;
+    const goal = age < 3
+      ? T.MathUtils.smoothstep(age,0,1)*(1-T.MathUtils.smoothstep(age,1.8,3))
+      : !look && idle && phase < 4 ? Math.sin(Math.PI*phase/4)**2 : 0;
     stretch += (goal-stretch)*k;
     glance += ((idle && time%17 < 3 ? Math.sin(Math.PI*(time%17)/3)**2 : 0) - glance)*k;
     const wave = Math.sin(time*2.3);
@@ -363,6 +383,8 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
     head.position.y = .508+.003*wave+.009*stretch;
     head.rotation.set(pose.pitch-.18*stretch,pose.yaw-.57*glance,
       .055*Math.sin(time*1.1)+.15*glance+.095*pose.rest);
+    head.rotation.y = T.MathUtils.lerp(head.rotation.y,-1.17,look);
+    head.rotation.x = T.MathUtils.lerp(head.rotation.x,.39-pose.lean,look);
     const blink = 1-T.MathUtils.smoothstep(Math.abs(time%4.7-3.6),.03,.14);
     const closed = Math.max(blink,stretch,pose.sip);
     face.morphTargetInfluences[0] = closed >= .65 ? 1 : 0;
@@ -390,14 +412,24 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
       wing.rotation.z = sides[i]*(stretch*2.34-.29*fold);
       wing.rotation.y = -sides[i]*(.24+.32*pose.sip+1.03*fold);
     });
+    if (point) {
+      const wing = wings[0];
+      wing.position.y = T.MathUtils.lerp(wing.position.y,.277,point);
+      wing.rotation.x = T.MathUtils.lerp(wing.rotation.x,-1.56-pose.lean,point);
+      wing.rotation.y = T.MathUtils.lerp(wing.rotation.y,-1.08,point);
+      wing.rotation.z *= 1-point;
+      const wrist = wing.getObjectByName('flight-feathers');
+      wrist.rotation.y = T.MathUtils.lerp(wrist.rotation.y,1.45,point);
+    }
     cup.visible = pose.sip>.1;
     cup.scale.setScalar(pose.sip);
     cup.position.y = .24+.127*pose.sip+.005*wave;
     cup.rotation.x = -.28*pose.sip;
   }
   update(0);
-  return {group,update,setDetail,getState:()=>state,getPose:()=>({...pose}),setState(next) {
+  return {group,update,setDetail,remind,getState:()=>state,getPose:()=>({...pose}),setState(next) {
     if (!Object.hasOwn(poses,next)) return false;
+    if (next === 'away' || next === 'drinking') cueStart = stretchStart = -Infinity;
     state = next;
     return true;
   }};

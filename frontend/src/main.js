@@ -203,13 +203,17 @@ const REMINDER_TEXT = { water: '该喝水了', standup: '该起身活动一下',
 
 /** 闹钟「到点作响/跳起」（原型场景 3）：摇铃 1.8s 衰减，渲染循环里驱动 */
 let clockShakeUntil = 0;
+let lastReminder = null;
 function ringClock() {
   clockShakeUntil = performance.now() + 1800;
 }
 
 function handleReminder(msg) {
   const kind = msg.kind;
-  hud.showToast(msg.text || REMINDER_TEXT[kind] || '伙伴有提醒');
+  const combined = kind === 'standup' && performance.now() < clockShakeUntil && lastReminder === 'water';
+  hud.showToast(combined ? '该喝水了，也起来活动一下吧' : msg.text || REMINDER_TEXT[kind] || '伙伴有提醒');
+  lastReminder = kind;
+  partner.remind?.(kind);
   // 物件化提醒（原型：喝水提醒=伙伴指向水杯、闹钟作响；均不弹窗 BR-07）
   if (kind === 'water') {
     setTimeout(() => pulse('mug'), 300); // 水杯高亮：去看它

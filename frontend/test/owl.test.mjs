@@ -25,6 +25,7 @@ test('减少动态效果时仍能响应状态，待机时不眨眼、不伸展',
   const owl = createOwl({ reducedMotion: true });
   const head = owl.group.getObjectByName('owl-head');
   const rest = head.quaternion.clone();
+  owl.remind('water');
   for (let i=0; i<120; i++) {
     owl.update(.1);
     assert.ok(rest.equals(head.quaternion));
@@ -145,4 +146,43 @@ test('半闭眼时上眼缘收回，恢复睁眼后重新贴合眼窝', () => {
       if (lash.visible) assert.ok(Math.abs(lash.position.z)<1e-6);
     }
   }
+});
+
+test('喝水提醒先看杯再伸翼，随后回到实时姿态，不触发举杯计数', () => {
+  const owl = createOwl();
+  const head = owl.group.getObjectByName('owl-head');
+  const wing = owl.group.getObjectByName('wing-1');
+  owl.remind('water');
+  owl.update(.15);
+  assert.ok(head.rotation.y < -.4 && wing.rotation.y > 0);
+  owl.update(.75);
+  assert.ok(head.rotation.y < -1 && wing.rotation.y < -1);
+  assert.equal(owl.getState(),'upright');
+  assert.equal(owl.group.getObjectByName('owl-cup').visible,false);
+  owl.setState('desk_hunch');
+  owl.update(2);
+  assert.ok(wing.rotation.y > 0);
+  assert.equal(owl.getState(),'desk_hunch');
+  owl.remind('water');
+  owl.setState('drinking');
+  owl.update(1);
+  assert.ok(wing.rotation.y > 0);
+  assert.ok(owl.group.getObjectByName('owl-cup').visible);
+});
+
+test('同到的喝水和起身提醒按顺序执行，离座取消后续动作', () => {
+  const owl = createOwl();
+  const wing = owl.group.getObjectByName('wing1');
+  owl.remind('water');
+  owl.remind('standup');
+  owl.update(1);
+  assert.equal(wing.rotation.z,0);
+  owl.update(2.8);
+  assert.ok(wing.rotation.z > 2);
+  owl.setState('away');
+  owl.update(1);
+  assert.ok(Math.abs(wing.rotation.z)<.01);
+  owl.remind('standup');
+  owl.update(1.3);
+  assert.ok(Math.abs(wing.rotation.z)<.01);
 });
