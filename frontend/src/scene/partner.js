@@ -1,3 +1,4 @@
+import { fitFace } from './partner-face.js';
 /**
  * 健康伙伴 —— 骨骼驱动粘土风小怪（XQ-004 · M3 状态驱动角色）
  *
@@ -121,6 +122,8 @@ export function createPartner({ study = false, height = 1.0, modelUrl = './asset
   const restQuats = {};
   const restPositions = {};
   let isLoaded = false;
+  let animateFace;
+  const expressive = study && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   // 异步加载 GLB 模型
   const loader = new GLTFLoader();
@@ -167,6 +170,7 @@ export function createPartner({ study = false, height = 1.0, modelUrl = './asset
         }
       });
 
+      if (study) animateFace = fitFace(model, bones.Head);
       offsetContainer.add(model);
       isLoaded = true;
     },
@@ -184,7 +188,8 @@ export function createPartner({ study = false, height = 1.0, modelUrl = './asset
   let stateName = 'upright';
   let elapsed = 0;
   let glance = 0;
-  const canGlance = study && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let stretch = 0;
+  let tired = 0;
 
   const POSE_KEYS = Object.keys(POSES.upright);
 
@@ -244,6 +249,18 @@ export function createPartner({ study = false, height = 1.0, modelUrl = './asset
     offsetContainer.rotation.y = current.awayRotationY;
 
     if (isLoaded) {
+      // 每次舒展约四秒。动作权重独立于协议状态，切换时渐退。
+      const rest = (elapsed + 46) % 53;
+      const relaxing = expressive && stateName === 'upright' && rest < 4;
+      stretch += ((relaxing ? Math.sin(Math.PI * rest / 4) ** 2 : 0) - stretch) * k;
+      const blinkTime = elapsed % 9.7;
+      const distance = Math.min(Math.abs(blinkTime - 3.7), Math.abs(blinkTime - 9.1));
+      const blink = 1 - THREE.MathUtils.smoothstep(distance, .025, .135);
+      const closed = Math.max(blink, THREE.MathUtils.smoothstep(stretch, .56, .9));
+      const reminder = stateName === "desk_hunch" || stateName === "slouch";
+      tired += ((reminder ? 1 : 0) - tired) * k;
+      animateFace?.(expressive ? closed : 0, stretch, tired);
+
       // 1. 骨盆（Hips）
       const hips = getBone('Hips');
       const hipsRestPos = restPositions['Hips'];
@@ -254,7 +271,7 @@ export function createPartner({ study = false, height = 1.0, modelUrl = './asset
 
       // 2. 脊椎与胸腔
       applyDeltaEuler('Spine', current.spinePitch + breath * 0.25, 0, 0);
-      applyDeltaEuler('Chest', current.chestPitch + breath * 0.25, 0, 0);
+      applyDeltaEuler('Chest', current.chestPitch - stretch * .13 + breath * 0.25, 0, 0);
 
       // 3. 头部：姿态目标 + 待机小动作（两个慢波叠加出「偶尔歪头打量」的
       //    节律，周期错开避免机械感；幅度 3–5°，不抢状态本身的戏）
@@ -262,10 +279,10 @@ export function createPartner({ study = false, height = 1.0, modelUrl = './asset
       const idleHeadRoll = Math.sin(elapsed * 0.3 + 1.2) * 0.025;
       // 端坐时偶尔侧头，姿态切换时平滑收回。
       const phase = elapsed % 17;
-      const look = canGlance && stateName === 'upright' && phase < 3
+      const look = expressive && stateName === 'upright' && phase < 3
         ? Math.sin(Math.PI * phase / 3) ** 2 : 0;
       glance += (look - glance) * k;
-      applyDeltaEuler('Head', current.headPitch - glance * 0.08,
+      applyDeltaEuler('Head', current.headPitch - stretch * .23 - glance * 0.08,
         current.headYaw + idleHeadYaw - glance * 0.52, current.headRoll + idleHeadRoll + glance * 0.09);
 
       // 4. 手臂：向前平伸搭在桌面上；端坐/伏案时小手在键盘上高频轻敲
@@ -273,11 +290,11 @@ export function createPartner({ study = false, height = 1.0, modelUrl = './asset
       const typingL = Math.sin(elapsed * 13) * 0.035 * (0.6 + 0.4 * Math.sin(elapsed * 3.1));
       const typingR = Math.sin(elapsed * 13 + 2.1) * 0.035 * (0.6 + 0.4 * Math.sin(elapsed * 3.1 + 1.3));
       const busy = stateName === 'upright' || stateName === 'desk_hunch' ? 1 : 0;
-      rotateBoneAxis('UpperArm.L', -1, 0, -0.6, current.armReachL);
-      rotateBoneAxis('LowerArm.L', -1, 0, 0, current.forearmBendL + typingL * busy);
+      rotateBoneAxis('UpperArm.L', -1, 0, -0.6 + stretch * .28, current.armReachL + stretch * .91);
+      rotateBoneAxis('LowerArm.L', -1, 0, 0, current.forearmBendL + typingL * busy * (1 - stretch));
 
-      rotateBoneAxis('UpperArm.R', -1, 0, 0.6, current.armReachR);
-      rotateBoneAxis('LowerArm.R', -1, 0, 0, current.forearmBendR + typingR * busy);
+      rotateBoneAxis('UpperArm.R', -1, 0, 0.6 - stretch * .28, current.armReachR + stretch * .91);
+      rotateBoneAxis('LowerArm.R', -1, 0, 0, current.forearmBendR + typingR * busy * (1 - stretch));
 
       // 5. 腿部坐姿（大腿前抬 -78°，小腿下折 +85°，脚掌平踩 -14°）
       rotateBoneAxis('Thigh.L', 1, 0, 0, current.thighAngle);

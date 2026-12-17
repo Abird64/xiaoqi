@@ -320,6 +320,7 @@ const COMPUTER_TABS = { pc: 'overview', config: 'settings', import: 'import' };
 
 // 直达机位：?view=calendar / desk / ... —— 截图取证与演示脚本用（工具条之外的第二个入口）
 if (study) {
+  VIEWS.chair = { pos: [-0.98, 1.31, -0.22], tgt: [-2.02, .97, -1.45] };
   const portrait = innerWidth < innerHeight;
   VIEWS.default = {
     pos: portrait ? [-0.42, 1.55, 1.9] : [0.06, 1.65, 1.26],
