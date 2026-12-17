@@ -37,22 +37,13 @@ scene.add(owl.group);
 const params = new URLSearchParams(location.search);
 const detail = params.has('angle');
 const angle = Number(params.get('angle')) || 0;
-if (params.has('state')) {
-  owl.setState(params.get('state'));
-  owl.update(4);
-}
+owl.setState(params.get('state') || 'unknown');
+owl.update(4);
 shadow.visible = !detail;
 const head = owl.group.getObjectByName('owl-head');
 const body = head.parent;
 body.rotation.set(0,0,0);
 head.rotation.set(0,0,0);
-for (const s of [-1,1]) {
-  const wing = body.getObjectByName('wing'+s);
-  wing.position.set(.224*s,.254,.058);
-  wing.rotation.set(-.88,-s*.8,0);
-  wing.getObjectByName('flight-feathers').rotation.y = .28*s;
-  wing.scale.set(1,.77,1.04);
-}
 function render() {
   renderer.setSize(innerWidth,innerHeight);
   const half = detail ? Math.max(.235,.34*innerHeight/innerWidth) : Math.max(.5,1.12*innerHeight/innerWidth);

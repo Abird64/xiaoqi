@@ -243,8 +243,8 @@ function buildWing(body,s,fabric) {
       const j = i-(count-1)/2;
       const t = j / ((count-1)/2);
       const feather = plume(s,.037+.005*row,.074-.011*row,.021,.004);
-      const shade = row===0 ? [0xb66c49,0xcf885e,0xd79268,0xe6a879,0xf3b989][i]
-        : row===1 ? 0xc67c51 : 0xb66c46;
+      const shade = row===0 ? [0xd38a5c,0xe49d69,0xedb17e,0xf7be8d,0xffce9d][i]
+        : row===1 ? 0xd68b57 : 0xc47949;
       const x = .043+.016*row-.023*t*t;
       const y = -.176+.051*row+.006*t+.021*t*t;
       add(feather,shade,s*x,y,j*.05,-t*.17,-s*t*.48,s*(.08-.012*row));
@@ -324,15 +324,20 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
       lid.scale.y = pose.sip > .5 ? -1 : 1;
     }
     const typing = T.MathUtils.smoothstep(pose.reach,.2,1.3)*(1-pose.sip)*(1-stretch);
+    // 收翼时肩部前移，羽尖顺着胸腹向内扣。敲键、捧杯和伸展保留各自动作。
+    const fold = (1-T.MathUtils.smoothstep(pose.reach,0,1))*(1-stretch)*(1-pose.away);
     wings.forEach((wing,i)=>{
       const tapping = (idle || state==='desk_hunch') ? Math.sin(time*11+i*Math.PI)*.035 : 0;
       wing.rotation.order = 'ZYX';
-      wing.scale.y = 1.04 + .25*typing + .14*pose.sip;
-      wing.position.z = .051+.025*typing*(1-T.MathUtils.smoothstep(pose.lean,.04,.25));
-      wing.getObjectByName("flight-feathers").rotation.y = -sides[i]*(1.52*typing + .14);
-      wing.rotation.x = -(pose.reach+tapping)*(1-stretch);
+      wing.scale.y = 1.04 + .25*typing + .14*pose.sip - .19*fold;
+      wing.position.x = sides[i]*(.196+.044*fold-.048*pose.sip);
+      wing.position.y = .267-.073*fold;
+      wing.scale.z = 1-.23*fold;
+      wing.position.z = .051+.078*fold+.025*typing*(1-T.MathUtils.smoothstep(pose.lean,.04,.25));
+      wing.getObjectByName("flight-feathers").rotation.y = -sides[i]*(1.52*typing + .14 + .29*fold);
+      wing.rotation.x = -T.MathUtils.lerp(pose.reach+tapping,1.79,fold)*(1-stretch);
       wing.rotation.z = sides[i]*stretch*2.34;
-      wing.rotation.y = -sides[i]*(.24+.32*pose.sip);
+      wing.rotation.y = -sides[i]*(.24+.32*pose.sip+1.03*fold);
     });
     cup.visible = pose.sip>.1;
     cup.scale.setScalar(pose.sip);
