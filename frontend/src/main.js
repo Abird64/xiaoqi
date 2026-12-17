@@ -26,6 +26,7 @@ import './style.css';
 import { styleStudy } from './scene/atelier.js';
 import { NAME } from './scene/materials.js';
 import { createRoom } from './scene/room.js';
+import { createOwl } from './scene/owl.js';
 import { createPartner, PARTNER_STATES } from './scene/partner.js';
 import { createViewer, DEFAULT_CAM } from './viewer.js';
 import { createHud } from './hud.js';
@@ -82,12 +83,10 @@ if (study) {
 scene.add(room);
 
 // ---- 健康伙伴（XQ-004）----
-// 站在椅子左前方、面向房间内（≈ 相机方向），这样从默认机位看得到正脸：
-// 房间的椅子朝 -z（对着桌子），若让它坐进椅子，默认机位看到的会是后脑勺。
-// 身高 1.2 m：坐在桌上会挡住显示器，站在地上放 1.0 m 又太不起眼（默认机位下只有 6% 画面高）。
-// 位置按默认机位 (3.0, 1.8, 1.8) → (-2.2, 1.0, -1.6) 的视锥调过，见 frontend/README。
-const partner = createPartner({ height: 1.15, study });
-// 应用 Studio 精调坐姿与位置
+// 工作角默认使用森林猫头鹰。保留旧模型用于对照与 Studio 编辑。
+const partner = study && params.get('character') !== 'monster'
+  ? createOwl({ reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches })
+  : createPartner({ height: 1.15, study });
 partner.group.position.set(-2.024, 0.25, -1.45);
 partner.group.rotation.set(0, 1.571, 0);
 room.add(partner.group);

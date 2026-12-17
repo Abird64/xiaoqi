@@ -197,10 +197,12 @@ export function createPartner({ study = false, height = 1.0, modelUrl = './asset
   const hunch = { ...POSES.desk_hunch, hipsPitch: 0.1, spinePitch: 0.17,
     chestPitch: 0.13, headPitch: 0.18, headYaw: -0.2, armReachL: 1, armReachR: 1 };
 
+  const slouch = { ...POSES.slouch, hipsPitch: -.16, chestPitch: .12, headYaw: -.25, headRoll: .12 };
+  const poses = study ? { ...POSES, slouch, desk_hunch: hunch } : POSES;
   function setState(next) {
     if (!POSES[next]) return false;
     stateName = next;
-    const pose = study && next === 'desk_hunch' ? hunch : POSES[next];
+    const pose = poses[next];
     for (const k of POSE_KEYS) target[k] = pose[k] ?? 0;
     return true;
   }
