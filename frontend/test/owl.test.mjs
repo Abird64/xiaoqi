@@ -1,3 +1,4 @@
+import { Vector3 } from 'three';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createOwl } from '../src/scene/owl.js';
@@ -73,4 +74,38 @@ test('圆顶从眼线向上收拢，前脸和后脑共用头壳截面', async ()
     assert.ok(error < .0002);
   }
   head.dispose();
+});
+
+test('默认布局中双翼交替落在键帽上，首帧时间回退不会反向翻转', () => {
+  const owl = createOwl();
+  owl.group.position.set(-2.024,.25,-1.45);
+  owl.group.rotation.y = 1.571;
+  const wings = [-1,1].map(side=>owl.group.getObjectByName('wing'+side)
+    .getObjectByName('flight-feathers'));
+  const point = new Vector3();
+  for (const state of ['upright','desk_hunch']) {
+    const start = owl.getPose();
+    owl.setState(state);
+    owl.update(-.8);
+    assert.deepEqual(owl.getPose(),start);
+    owl.update(2);
+    const lowest = [Infinity,Infinity];
+    for (let frame=0; frame<18; frame++) {
+      owl.update(1/30);
+      owl.group.updateMatrixWorld();
+      wings.forEach((mesh,side)=>{
+        const p = mesh.geometry.attributes.position;
+        for (let i=0; i<p.count; i++) {
+          point.fromBufferAttribute(p,i).applyMatrix4(mesh.matrixWorld);
+          if (point.x < -1.85) continue;
+          if (point.y < .609) assert.fail('羽片穿过桌面');
+          if (point.x >= -1.72 && point.x <= -1.58 && Math.abs(point.z+1.45) <= .21) {
+            lowest[side] = Math.min(lowest[side],point.y);
+          }
+        }
+      });
+    }
+    // 键帽顶高 .637，允许短绒与键帽相交几毫米。
+    for (const y of lowest) assert.ok(Math.abs(y-.637)<.006, state+' '+y);
+  }
 });

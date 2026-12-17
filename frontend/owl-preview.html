@@ -40,8 +40,10 @@ body.rotation.set(0,0,0);
 head.rotation.set(0,0,0);
 for (const s of [-1,1]) {
   const wing = body.getObjectByName('wing'+s);
-  wing.rotation.set(-.72,-s*.69,0);
-  wing.scale.set(1,.84,1.28);
+  wing.position.set(.224*s,.254,.058);
+  wing.rotation.set(-.88,-s*.8,0);
+  wing.getObjectByName('flight-feathers').rotation.y = .28*s;
+  wing.scale.set(1,.77,1.04);
 }
 function render() {
   renderer.setSize(innerWidth,innerHeight);

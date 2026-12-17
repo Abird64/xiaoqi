@@ -1,10 +1,10 @@
 import { pile } from './owl-fleece.js';
-import { skull, crownHeight, stuffed, cord, mask, maskPoint, faceDepth, beak } from './owl-shapes.js';
+import { knitRow, plume, skull, crownHeight, stuffed, cord, mask, maskPoint, faceDepth, beak } from './owl-shapes.js';
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const brown = 0xaa6949, cinnamon = 0xbd7951, cream = 0xffe3c0, gold = 0xffb441;
-const tau = Math.PI * 2;
+
 const sides = [-1, 1];
 
 function joint(parent, name, x, y, z) {
@@ -177,18 +177,10 @@ function buildBody(body,fabric) {
     add(stuffed(.033,.095,.034,-.15,.88,20),i%2 ? cinnamon : 0xd89669,
       i*.042,.092+.008*i*i,-.213,.77,0,i*.36);
   }
-  // 三层针织领圈，前低后高。每圈的针脚和经线方向交替。
-  for (let row=-1;row<=1;row++) {
-    const radius = .222+Math.abs(row)*.005;
-    const y = .321+row*.029;
-    add(new T.TorusGeometry(radius,.023,12,72).scale(1,.91,1),
-      0x727c50,0,y,0,Math.PI/2+.07);
-    for (let j=0;j<72;j++) {
-      const a = tau*(j+row*.32)/72;
-      const x = (radius+.019)*Math.sin(a), z = (radius*.91+.019)*Math.cos(a);
-      const loop = new T.SphereGeometry(1,10,6).scale(.008,.02,.009);
-      loop.rotateZ(row===0 ? -.61 : .61);
-      add(loop,row===0 ? 0x84915f : 0x909967,x,y-.07*z,z,0,a);
+  for (const row of [-1,0,1]) {
+    add(knitRow(row,0),0x73744e,0,0,0);
+    for (const strand of sides) {
+      add(knitRow(row,strand),strand > 0 ? 0x949365 : 0xa09c70,0,0,0);
     }
   }
   // 后颈的三角巾沿背部下垂。
@@ -203,39 +195,44 @@ function buildBody(body,fabric) {
   for (const s of sides) {
     add(stuffed(.032,.064,.015,.2,.83,20),0x818f5d,s*.033,.24,.222,0,0,s*.47);
   }
-  oval(0xe0a259,0,.307,.239,.036,.036,.013);
-  add(new T.TorusGeometry(.032,.004,8,32),0xffcb78,0,.307,.25);
-  for (const s of sides) oval(0x6c4126,0,.307,.253,.0035,.018,.003,s*.78);
+  oval(0xe0a259,0,.307,.248,.036,.036,.013);
+  add(new T.TorusGeometry(.032,.004,8,32),0xffcb78,0,.307,.259);
+  for (const s of sides) oval(0x6c4126,0,.307,.262,.0035,.018,.003,s*.78);
   finish(16000);
 }
 
 function buildWing(body,s,fabric) {
   const wing = joint(body,'wing'+s,s*.196,.267,.051);
   const {add,finish} = plush(wing,fabric);
-  add(stuffed(.066,.109,.115,-.15),brown,0,-.086,0);
-  // 从翼尖到肩部逐排覆盖，错开相邻羽片的中心。
-  const layers = [0xe7ac7e,0xcf855b,0xbb744e];
-  layers.forEach((color,row)=>{
+  add(stuffed(.059,.115,.108,.08),brown,0,-.09,0);
+  // 各排沿肩部扇形展开，后缘深色长羽、前缘浅色飞羽交错相叠。
+  for (const row of [0,1,2]) {
     const count = 5-row;
     for (let i=0;i<count;i++) {
       const j = i-(count-1)/2;
-      const feather = stuffed(.027,.064,.039,-.14,.78,20);
-      add(feather,color,s*(.044+row*.015-.005*j*j),
-        -.19+.057*row+.009*j*j,j*.049,.205*-j,0,s*(.23-.09*row));
+      const t = j / ((count-1)/2);
+      const feather = plume(s,.037+.005*row,.074-.011*row,.021,.004);
+      const shade = row===0 ? [0xb66c49,0xcf885e,0xd79268,0xe6a879,0xf3b989][i]
+        : row===1 ? 0xc67c51 : 0xb66c46;
+      const x = .043+.016*row-.023*t*t;
+      const y = -.176+.051*row+.006*t+.021*t*t;
+      add(feather,shade,s*x,y,j*.05,-t*.17,-s*t*.48,s*(.08-.012*row));
     }
-  });
-  finish(5500);
+  }
+  // 将掌面朝下，敲键时展示羽片背面；垂翼时通过腕部转回体侧。
+  const surface = finish(5500);
+  surface.name = "flight-feathers";
   return wing;
 }
 
 // 坐垫顶面在伙伴局部 y=.2；朝向 +z，所有转动绕对应关节。
 const poses = {
-  upright:    { lean:.03, pitch:.01, yaw:-.28, reach:1.19, rest:0, sip:0, away:0 },
-  slouch:     { lean:-.14, pitch:.28, yaw:-.34, reach:.42, rest:1, sip:0, away:0 },
-  desk_hunch: { lean:.255, pitch:.36, yaw:-.43, reach:1.35, rest:.45, sip:0, away:0 },
+  upright:    { lean:.03, pitch:.01, yaw:-.28, reach:1.26, rest:0, sip:0, away:0 },
+  slouch:     { lean:-.14, pitch:.28, yaw:-.34, reach:-.18, rest:1, sip:0, away:0 },
+  desk_hunch: { lean:.255, pitch:.36, yaw:-.43, reach:1.607, rest:.45, sip:0, away:0 },
   away:       { lean:0, pitch:-.12, yaw:.4, reach:.08, rest:0, sip:0, away:1 },
   drinking:   { lean:0, pitch:.08, yaw:0, reach:1.96, rest:0, sip:1, away:0 },
-  unknown:    { lean:0, pitch:.04, yaw:-.46, reach:.56, rest:0, sip:0, away:0 },
+  unknown:    { lean:0, pitch:.04, yaw:-.46, reach:-.14, rest:0, sip:0, away:0 },
 };
 
 export function createOwl({height=1.15, reducedMotion=false}={}) {
@@ -271,6 +268,7 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
   }
   let time = 0, stretch = 0, glance = 0;
   function update(dt=1/60) {
+    if (dt < 0) return; // 首帧时间戳可能早于场景组装完成时刻
     if (!reducedMotion) time += dt;
     const k = 1-Math.exp(-6*dt);
     for (const key of keys) pose[key] += (poses[state][key]-pose[key])*k;
@@ -293,10 +291,13 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
       lid.visible = !eye.visible;
       lid.scale.y = pose.sip > .5 ? -1 : 1;
     }
+    const typing = T.MathUtils.smoothstep(pose.reach,.2,1.3)*(1-pose.sip)*(1-stretch);
     wings.forEach((wing,i)=>{
-      const tapping = (idle || state==='desk_hunch') ? Math.sin(time*11+i*Math.PI)*.055 : 0;
+      const tapping = (idle || state==='desk_hunch') ? Math.sin(time*11+i*Math.PI)*.035 : 0;
       wing.rotation.order = 'ZYX';
-      wing.scale.y = 1.24 - .24*pose.away - .06*pose.sip;
+      wing.scale.y = 1.29 - .29*pose.away - .11*pose.sip;
+      wing.position.z = .051+.025*typing*(1-T.MathUtils.smoothstep(pose.lean,.04,.25));
+      wing.getObjectByName("flight-feathers").rotation.y = -sides[i]*(1.52*typing + .14);
       wing.rotation.x = -(pose.reach+tapping)*(1-stretch);
       wing.rotation.z = sides[i]*stretch*2.34;
       wing.rotation.y = -sides[i]*(.24+.32*pose.sip);
