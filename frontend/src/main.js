@@ -127,10 +127,13 @@ partner.setState(initialState);
 // 演示用：数字键 1–6 直接切伙伴状态（1 坐直 2 驼背 3 伏案 4 离开 5 喝水 6 检测中）。
 // 只改姿态与状态卡，不碰镜头；HUD 工具条是业务入口，这里是录屏/答辩的快捷方式。
 window.addEventListener('keydown', (e) => {
-  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
   const idx = Number(e.key) - 1;
   if (!Number.isInteger(idx) || idx < 0 || idx >= PARTNER_STATES.length) return;
   const next = PARTNER_STATES[idx];
+  clearTimeout(sipTimer);
+  sipTimer = null;
+  lastPoseState = next;
   partner.setState(next);
   hud.setState(next);
 });
@@ -165,10 +168,12 @@ function renderPhone() {
 }
 
 /** 最近一次服务端姿态：伙伴「举杯」动画结束后回到真状态（不写死坐直） */
-let lastPoseState = 'upright';
+let lastPoseState = initialState;
+let sipTimer = null;
 function applyPose(pose) {
   if (pose && typeof pose === 'object' && pose.state) {
     lastPoseState = pose.state;
+    if (sipTimer === null) partner.setState(pose.state);
     hud.setState(pose.state);
   }
 }
@@ -416,7 +421,11 @@ async function markDrank() {
       renderCalendarDrink();
       hud.setDrinkCard(normalizeDrink(drink)); // 数据卡若开着就地刷新
       partner.setState('drinking');
-      setTimeout(() => partner.setState(lastPoseState), 2600);
+      clearTimeout(sipTimer);
+      sipTimer = setTimeout(() => {
+        sipTimer = null;
+        partner.setState(lastPoseState);
+      }, 2600);
       hud.showToast(resp.deduped
         ? `刚才已记过一杯 · 今日 ${resp.count_today} 杯`
         : `已记录 · 今日第 ${resp.count_today} 杯`);
@@ -682,69 +691,6 @@ function currentDayMinutes() {
   const now = new Date();
   return now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
 }
-
-// ============================================================
-// 后端 WebSocket 实时姿态驱动（XQ-004 闭环链路）
-// ============================================================
-const wsUrl = params.get('ws') || 'ws://127.0.0.1:8000/ws';
-let ws = null;
-let reconnectTimer = null;
-
-function connectWs() {
-  try {
-    ws = new WebSocket(wsUrl);
-
-    ws.onopen = () => {
-      console.log(`[xiaoqi:ws] 已连接后端姿态链路: ${wsUrl}`);
-    };
-
-    ws.onmessage = (event) => {
-      try {
-        const msg = JSON.parse(event.data);
-        // 兼容全量快照 (hello) 与实时事件 (state)
-        let poseState = null;
-        if (msg.type === 'state' && msg.pose?.state) {
-          poseState = msg.pose.state;
-        } else if (msg.type === 'hello' && msg.pose?.state) {
-          poseState = msg.pose.state;
-        } else if (msg.pose_state) {
-          poseState = msg.pose_state;
-        }
-
-        if (poseState) {
-          console.log(`[xiaoqi:ws] 收到姿态变更: ${poseState}`);
-          partner.setState(poseState);
-          hud.setState(poseState);
-        }
-      } catch (err) {
-        console.warn('[xiaoqi:ws] 解析消息失败:', err);
-      }
-    };
-
-    ws.onclose = () => {
-      // 断流兜底：角色保持当前姿态，不弹窗、不报错，静默尝试重连
-      scheduleReconnect();
-    };
-
-    ws.onerror = () => {
-      // 静默处理，避免打断界面
-    };
-  } catch (e) {
-    scheduleReconnect();
-  }
-}
-
-function scheduleReconnect() {
-  if (reconnectTimer) return;
-  reconnectTimer = setTimeout(() => {
-    reconnectTimer = null;
-    connectWs();
-  }, 3000);
-}
-
-// 启动 WebSocket 监听。?live=0 是纯离线演示：不连 WS，姿态停在 ?state= 初值
-//（此前无条件连接，服务端推送会覆盖初值，README 承诺的离线模式失效）。
-if (liveEnabled) connectWs();
 
 // ---- 挂载小栖 3D 资产与场景工作室 (Studio) ----
 // 开发者工具（多物件变换/导出 scene-layout.json），**默认隐藏**：

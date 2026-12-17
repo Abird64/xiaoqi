@@ -169,7 +169,7 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
   let state = 'upright';
   const pose = {...poses.upright};
   const keys = Object.keys(pose);
-  let time = 0, stretch = 0;
+  let time = 0, stretch = 0, glance = 0;
   function update(dt=1/60) {
     if (!reducedMotion) time += dt;
     const k = 1-Math.exp(-6*dt);
@@ -178,11 +178,11 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
     const idle = state === 'upright';
     const goal = idle && phase < 4 ? Math.sin(Math.PI*phase/4)**2 : 0;
     stretch += (goal-stretch)*k;
-    const glance = idle && time%17 < 3 ? Math.sin(Math.PI*(time%17)/3)**2 : 0;
+    glance += ((idle && time%17 < 3 ? Math.sin(Math.PI*(time%17)/3)**2 : 0) - glance)*k;
     const wave = Math.sin(time*2.3);
-    body.position.set(.81*pose.away,.2-.41*pose.away+.06*stretch+.21*Math.sin(Math.PI*pose.away),-.03-.40*pose.away);
+    body.position.set(.81*pose.away,.2-.41*pose.away+.21*Math.sin(Math.PI*pose.away),-.03-.40*pose.away);
     body.rotation.set(pose.lean-.11*stretch,1.08*pose.away,0);
-    head.position.y = .529+.004*wave;
+    head.position.y = .529+.004*wave+.015*stretch;
     head.rotation.set(pose.pitch-.18*stretch,pose.yaw-.57*glance,
       .055*Math.sin(time*1.1)+.15*glance+.095*pose.rest);
     const blink = 1-T.MathUtils.smoothstep(Math.abs(time%4.7-3.6),.03,.14);

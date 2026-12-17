@@ -165,7 +165,7 @@ export function createDaylight(scene, renderer) {
         // 夜间压低直射亮度，给背光侧保留冷调反光。
         const daylight = Math.min(1, r.sky.intensity);
         r.bounce.color.setHex(0xaabbff).lerp(r.fill.color, daylight);
-        r.bounce.intensity = 0.48 + daylight * 0.32;
+        r.bounce.intensity = 0.94 - daylight * 0.14;
         r.sky.intensity *= 1.65;
         r.lampPoint.intensity *= 0.54;
         r.lampSpot.intensity *= 0.8;
