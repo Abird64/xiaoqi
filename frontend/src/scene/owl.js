@@ -1,7 +1,9 @@
+import { pile } from './owl-fleece.js';
+import { stuffed, cord, mask, maskPoint, faceDepth, beak } from './owl-shapes.js';
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-const brown = 0xad6543, cinnamon = 0xca8053, cream = 0xffdfb2, gold = 0xffb441;
+const brown = 0xaa6949, cinnamon = 0xbd7951, cream = 0xffe3c0, gold = 0xffb441;
 const tau = Math.PI * 2;
 const sides = [-1, 1];
 
@@ -18,6 +20,10 @@ function plush(parent, material) {
   const parts = [];
   function add(geo, hex, x, y, z, rx=0, ry=0, rz=0) {
     geo.rotateX(rx).rotateY(ry).rotateZ(rz).translate(x,y,z);
+    if (geo.hasAttribute('color')) {
+      parts.push(geo);
+      return;
+    }
     const color = new T.Color(hex);
     const colors = new Float32Array(geo.attributes.position.count * 3);
     for (let i=0; i<colors.length; i+=3) color.toArray(colors,i);
@@ -27,8 +33,11 @@ function plush(parent, material) {
   function oval(hex,x,y,z,w,h,d,rz=0,rx=0,ry=0,n=16) {
     add(new T.SphereGeometry(1,n,n/2).scale(w,h,d),hex,x,y,z,rx,ry,rz);
   }
-  function finish() {
-    const mesh = new T.Mesh(mergeGeometries(parts),material);
+  function finish(fibers=0) {
+    const base = mergeGeometries(parts);
+    const geometry = fibers ? mergeGeometries([base,pile(base,fibers)]) : base;
+    const mesh = new T.Mesh(geometry,material);
+    if (fibers) mesh.userData.baseCount = base.index.count;
     mesh.castShadow = true;
     parent.add(mesh);
     parts.length = 0;
@@ -43,101 +52,173 @@ function fleece() {
   let seed = 47;
   for (let i=0; i<pixels.length; i+=4) {
     seed = (Math.imul(seed,1664525)+1013904223) >>> 0;
-    pixels.fill(194+(seed>>>26)*.96,i,i+3);
+    pixels.fill(145+(seed>>>26)*1.74,i,i+3);
     pixels[i+3] = 255;
   }
   const map = new T.DataTexture(pixels,256,256);
   map.wrapS = map.wrapT = T.RepeatWrapping;
-  map.repeat.set(3,2);
+  map.repeat.set(2,1);
   map.generateMipmaps = true;
   map.minFilter = T.LinearMipmapLinearFilter;
   map.magFilter = T.LinearFilter;
   map.needsUpdate = true;
   return new T.MeshPhysicalMaterial({
-    vertexColors:true, roughness:1, map, bumpMap:map, bumpScale:.0012,
+    vertexColors:true, roughness:1, map, bumpMap:map, bumpScale:.0035,
     sheen:.48, sheenColor:0xffdcc0, sheenRoughness:.85,
   });
 }
 
 function buildHead(head, fabric) {
   const {oval,add,finish} = plush(head,fabric);
-  oval(brown,0,0,0,.274,.21,.235,0,0,0,56);
-  // 奶油脸盘两瓣在额头留出心形缺口，底部收成一个圆角。
-  oval(cream,0,-.057,.164,.194,.121,.086,0,0,0,40);
+  add(stuffed(.285,.192,.246,.14,.85,80),brown,0,0,0);
+  add(mask(),cream,0,0,0);
   const eyes = [];
-  const glass = new T.MeshStandardMaterial({vertexColors:true, roughness:.28});
+  const glass = new T.MeshStandardMaterial({vertexColors:true, roughness:.32});
   const shine = new T.MeshBasicMaterial({vertexColors:true});
   for (const s of sides) {
-    oval(cream,s*.099,-.008,.175,.134,.142,.084,-s*.16,0,s*.32,48);
-    for (let i=0;i<3;i++) {
-      oval(i===1 ? cinnamon : brown,s*(.14+i*.023),.212-i*.012,-.012,
-        .026,.064-i*.006,.032,-s*(.34+i*.36));
-      oval(0xe9a074,s*(.15+i*.013),-.062+i*.004,.244-i*.006,.003,.009,.003,s*.56);
-      oval(i===1 ? cinnamon : brown,s*(.244-i*.009),-.04-i*.027,.014+i*.039,
-        .034,.065,.05,s*.32);
+    // 冠部拼缝，针脚沿前后两片绒布的交界排列。
+    for (let i=0;i<20;i++) {
+      const a = .33+i*.063;
+      const y = .192*Math.sin(a)**.85;
+      oval(0xe7b080,0,y,s*faceDepth(0,y),.0016,.005,.0017,0,-s*a,0,8);
     }
-    const eye = joint(head,'eye'+s,s*.104,.012,.253);
-    eye.rotation.y = s*.3;
+    for (let i=0;i<33;i++) {
+      const p = maskPoint(s*(i+.15)/33,.997);
+      const q = maskPoint(s*(i+.73)/33,.997);
+      add(cord([p.toArray(),q.toArray()],.0014,2),0xf6c89c,0,0,0);
+    }
+    for (let i=0;i<3;i++) {
+      add(stuffed(.023,.063-i*.006,.032,.23,.91,20),
+        i===1 ? cinnamon : brown,s*(.146+i*.022),.206-i*.013,-.022+i*.017,
+        -.16,0,-s*(.32+i*.4));
+      const x = s*(.15+i*.015), y = -.084+i*.006;
+      oval(0xf19870,x,y,faceDepth(x,y)+.021,.0038,.011,.004,-s*.65,0,s*.5);
+    }
+    for (let i=0;i<5;i++) {
+      const a = -.67+i*.29;
+      add(stuffed(.033,.07,.052,-.15,.9,20),i%2 ? 0xaf6948 : 0xb9714a,
+        s*.27*Math.cos(a),-.047-.011*Math.cos(a*3),.24*Math.sin(a),-.27,0,s*.44);
+    }
+    const eye = joint(head,'eye'+s,s*.111,-.017,.246);
+    eye.rotation.y = s*.31;
     const iris = plush(eye,glass);
-    iris.oval(0x844425,0,0,0,.052,.056,.022,0,0,0,32);
-    iris.oval(0x301e1b,0,.005,.007,.046,.048,.021,0,0,0,32);
+    // 虹膜、瞳孔与上眼睑共用球面，侧看不会产生悬空的黑线。
+    const lens = new T.SphereGeometry(1,56,40);
+    const xyz = lens.attributes.position;
+    const pigments = [];
+    const amber = new T.Color(0xc58544), espresso = new T.Color(0x3c241b);
+    for (let i=0; i<xyz.count; i++) {
+      const x = xyz.getX(i), y = xyz.getY(i);
+      const r = Math.hypot(x+.04*s,y-.09);
+      const c = espresso.clone().lerp(amber,T.MathUtils.smoothstep(r,.73,.82));
+      c.multiplyScalar(1-.81*T.MathUtils.smoothstep(y,-.25,.8));
+      if (y>.33 && Math.hypot(x,y+.1)>.99) c.setHex(0x41241b);
+      pigments.push(c.r,c.g,c.b);
+    }
+    lens.setAttribute('color',new T.Float32BufferAttribute(pigments,3));
+    iris.add(lens.scale(.053,.054,.028),0xffffff,0,0,0);
     iris.finish().castShadow = false;
     const glints = plush(eye,shine);
-    glints.oval(0xfff6df,-.015,.024,.027,.010,.010,.004);
-    glints.oval(0xffe9bd,.017,-.014,.027,.004,.004,.002);
+    glints.oval(0xfff2df,-.014,.026,.024,.009,.009,.003);
+    glints.oval(0xf7e0bf,.018,-.012,.026,.0028,.0028,.002);
     glints.finish().castShadow = false;
-    const lid = joint(head,'lid'+s,s*.104,.012,.258);
-    lid.rotation.y = s*.3;
+    const lid = joint(head,'lid'+s,s*.111,-.017,.259);
+    lid.rotation.y = s*.31;
     const line = plush(lid,glass);
-    const arc = new T.QuadraticBezierCurve3(new T.Vector3(-.044,0,0),
-      new T.Vector3(0,.035,.008), new T.Vector3(.044,0,0));
-    line.add(new T.TubeGeometry(arc,16,.005,6),0x422622,0,0,0);
+    const arc = [[-.044,0,-.004],[-.022,.014,.001],[0,.018,.004],
+      [.022,.014,.001],[.044,0,-.004]];
+    line.add(cord(arc,.0048),0x45271e,0,0,0);
+    for (const [x,y,z] of [arc[0],arc[4]]) {
+      line.oval(0x45271e,x,y,z,.0048,.0048,.0048,0,0,0,8);
+    }
     line.finish().castShadow = false;
     eyes.push({eye,lid});
   }
-  oval(gold,0,-.015,.253,.026,.025,.034);
-  add(new T.ConeGeometry(.022,.045,20),gold,0,-.041,.271,Math.PI-.19);
-  finish();
+  for (let i=-10;i<5;i++) {
+    const y = i*.014;
+    add(cord([[0,y,-faceDepth(0,y)],[0,y+.008,-faceDepth(0,y+.008)]],.0016,2),
+      0xe7b080,0,0,0);
+  }
+  add(beak(),gold,0,-.044,.27);
+  finish(30000);
   return eyes;
 }
 
 function buildBody(body,fabric) {
   const {oval,add,finish} = plush(body,fabric);
-  oval(brown,0,.17,0,.223,.18,.191,0,0,0,40);
-  oval(cream,0,.145,.091,.169,.144,.125,0,0,0,40);
+  add(stuffed(.255,.18,.207,.1,.81),brown,0,.177,0);
+  add(stuffed(.18,.161,.109,.11,.86),cream,0,.16,.111);
+  // 腹部绗缝和脚趾
+  for (let row=0;row<3;row++) {
+    for (let i=-1;i<=1;i++) {
+      const x = i*.062, y = .115+row*.044;
+      const path = [-1,0,1].map(t=>{
+        const a = x+t*.028, b = y+.014*t*t;
+        const k = 1-.11*(b-.16)/.161;
+        const z = .111+.109*k*(1-Math.abs(a/(.18*k))**2.326-Math.abs((b-.16)/.161)**2.326)**.43;
+        return [a,b,z];
+      });
+      add(cord(path,.0025,8),0xedc89f,0,0,0);
+    }
+  }
   for (const s of sides) {
-    for (let i=0;i<3;i++) {
-      oval(gold,s*(.071+i*.027),.044,.17,.024,.047,.04,-s*.12,-.42);
-      oval(cinnamon,s*(.022+i*.034),.084,-.186,.042,.036,.097,0,.3,-s*i*.29);
+    oval(gold,s*.115,.044,.177,.062,.043,.051);
+    for (let i=-1;i<=1;i++) {
+      oval(gold,s*(.115+i*.034),.054,.197,.029,.062-.008*Math.abs(i),.043,-s*i*.23,-.28);
     }
   }
-  for (let i=0;i<2;i++) {
-    add(new T.TorusGeometry(.19,.029,12,64).scale(1,.93,1),
-      i ? 0x869162 : 0x727e53,0,.316+i*.036,0,Math.PI/2);
-    for (let j=0;j<60;j++) {
-      const a = tau*j/60;
-      oval(i ? 0x94a06e : 0x84915d,.213*Math.sin(a),.316+i*.036,.2*Math.cos(a),
-        .009,.022,.008,(i ? 1 : -1)*.45,0,a,8);
+  for (let i=-2;i<=2;i++) {
+    add(stuffed(.033,.095,.034,-.15,.88,20),i%2 ? cinnamon : 0xd89669,
+      i*.042,.092+.008*i*i,-.213,.77,0,i*.36);
+  }
+  // 三层针织领圈，前低后高。每圈的针脚和经线方向交替。
+  for (let row=-1;row<=1;row++) {
+    const radius = .222+Math.abs(row)*.005;
+    const y = .321+row*.029;
+    add(new T.TorusGeometry(radius,.023,12,72).scale(1,.91,1),
+      0x727c50,0,y,0,Math.PI/2+.07);
+    for (let j=0;j<72;j++) {
+      const a = tau*(j+row*.32)/72;
+      const x = (radius+.019)*Math.sin(a), z = (radius*.91+.019)*Math.cos(a);
+      const loop = new T.SphereGeometry(1,10,6).scale(.008,.02,.009);
+      loop.rotateZ(row===0 ? -.61 : .61);
+      add(loop,row===0 ? 0x84915f : 0x909967,x,y-.07*z,z,0,a);
     }
   }
-  oval(0x82905a,.03,.272,.203,.033,.062,.018,.48);
-  oval(0xdd9648,0,.33,.213,.035,.035,.012);
-  add(new T.TorusGeometry(.03,.004,6,24),gold,0,.33,.223);
-  for (const s of sides) oval(0x70402b,0,.33,.226,.003,.018,.003,s*.78);
-  finish();
+  // 后颈的三角巾沿背部下垂。
+  for (let i=-7;i<=7;i++) {
+    const h = .064-Math.abs(i)*.006;
+    const z = -.216+i*i*.00094;
+    oval(0x798355,i*.021,.283-h,z,.017,h+.015,.017);
+    for (let j=0;j<Math.ceil(h*100);j++) {
+      oval(0x919969,i*.021,.279-j*.019,z-.014,.008,.015,.007,i%2 ? .56 : -.56,0,0,8);
+    }
+  }
+  for (const s of sides) {
+    add(stuffed(.032,.064,.015,.2,.83,20),0x818f5d,s*.033,.24,.222,0,0,s*.47);
+  }
+  oval(0xe0a259,0,.307,.239,.036,.036,.013);
+  add(new T.TorusGeometry(.032,.004,8,32),0xffcb78,0,.307,.25);
+  for (const s of sides) oval(0x6c4126,0,.307,.253,.0035,.018,.003,s*.78);
+  finish(16000);
 }
 
 function buildWing(body,s,fabric) {
-  const wing = joint(body,'wing'+s,s*.185,.27,.045);
-  const {oval,finish} = plush(wing,fabric);
-  oval(brown,0,-.094,0,.064,.128,.095);
-  for (let row=0;row<2;row++) {
-    for (let i=-1;i<=1;i++) {
-      oval(row ? cinnamon : 0xe6a56d,s*(.037+row*.014),-.195+row*.078+.018*i*i,
-        i*.053,.026,.069,.04,0,-i*.19);
+  const wing = joint(body,'wing'+s,s*.196,.267,.051);
+  const {add,finish} = plush(wing,fabric);
+  add(stuffed(.066,.109,.115,-.15),brown,0,-.086,0);
+  // 从翼尖到肩部逐排覆盖，错开相邻羽片的中心。
+  const layers = [0xe7ac7e,0xcf855b,0xbb744e];
+  layers.forEach((color,row)=>{
+    const count = 5-row;
+    for (let i=0;i<count;i++) {
+      const j = i-(count-1)/2;
+      const feather = stuffed(.027,.064,.039,-.14,.78,20);
+      add(feather,color,s*(.044+row*.015-.005*j*j),
+        -.19+.057*row+.009*j*j,j*.049,.205*-j,0,s*(.23-.09*row));
     }
-  }
-  finish();
+  });
+  finish(5500);
   return wing;
 }
 
@@ -157,7 +238,7 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
   group.scale.setScalar(height);
   const fabric = fleece();
   const body = joint(group,'owl-body',0,.2,0);
-  const head = joint(body,'owl-head',0,.529,0);
+  const head = joint(body,'owl-head',0,.508,0);
   buildBody(body,fabric);
   const eyes = buildHead(head,fabric);
   const wings = sides.map(s=>buildWing(body,s,fabric));
@@ -169,6 +250,19 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
   let state = 'upright';
   const pose = {...poses.upright};
   const keys = Object.keys(pose);
+  const patches = [];
+  group.traverse(mesh => {
+    if (mesh.userData.baseCount) patches.push(mesh);
+  });
+  function setDetail(distance) {
+    // 短绒按随机顺序排在主体索引后方，渐进剔除不需要额外绘制调用。
+    const fraction = 1-T.MathUtils.smoothstep(distance,1.85,3.25);
+    for (const mesh of patches) {
+      const base = mesh.userData.baseCount;
+      const count = (mesh.geometry.index.count-base)/3;
+      mesh.geometry.setDrawRange(0,base+3*Math.round(count*fraction));
+    }
+  }
   let time = 0, stretch = 0, glance = 0;
   function update(dt=1/60) {
     if (!reducedMotion) time += dt;
@@ -182,7 +276,7 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
     const wave = Math.sin(time*2.3);
     body.position.set(.81*pose.away,.2-.41*pose.away+.21*Math.sin(Math.PI*pose.away),-.03-.40*pose.away);
     body.rotation.set(pose.lean-.11*stretch,1.08*pose.away,0);
-    head.position.y = .529+.004*wave+.015*stretch;
+    head.position.y = .508+.003*wave+.009*stretch;
     head.rotation.set(pose.pitch-.18*stretch,pose.yaw-.57*glance,
       .055*Math.sin(time*1.1)+.15*glance+.095*pose.rest);
     const blink = 1-T.MathUtils.smoothstep(Math.abs(time%4.7-3.6),.03,.14);
@@ -203,11 +297,11 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
     });
     cup.visible = pose.sip>.1;
     cup.scale.setScalar(pose.sip);
-    cup.position.y = .24+.145*pose.sip+.005*wave;
+    cup.position.y = .24+.127*pose.sip+.005*wave;
     cup.rotation.x = -.28*pose.sip;
   }
   update(0);
-  return {group,update,getState:()=>state,getPose:()=>({...pose}),setState(next) {
+  return {group,update,setDetail,getState:()=>state,getPose:()=>({...pose}),setState(next) {
     if (!Object.hasOwn(poses,next)) return false;
     state = next;
     return true;

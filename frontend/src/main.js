@@ -565,6 +565,7 @@ renderer.setAnimationLoop((timestamp) => {
   const dt = Math.min(timer.getDelta(), 0.1); // 切标签页回来时 dt 会很大，钳一下防止姿态瞬间跳到位
   partner.update(dt);
   viewer.update();
+  partner.setDetail?.(viewer.camera.position.distanceTo(partner.group.position));
   daylight.apply(currentDayMinutes());
   animateCity?.(timestamp / 1000);
   hideFacingWalls();

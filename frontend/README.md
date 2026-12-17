@@ -191,6 +191,7 @@ test/                steps / live 的 node 逻辑测试（不依赖浏览器）
 默认工作角使用 [owl.js](src/scene/owl.js) 按[角色设定](../docs/02-需求与设计/森林猫头鹰/)生成三维模型。身体、头、双翅和杯子拥有独立关节。同一关节的羽片和绒布合批绘制，桌面以外的配色和动作无需额外下载模型。
 
 - `?view=chair&live=0` 查看伙伴特写，数字键 1–6 切换姿态。
+- [三视图校样](./owl-preview.html) 使用同一份实时模型，并排显示正面、侧面和背面。
 - `?character=monster` 在同一工作角对照旧角色。`?art=0` 同时恢复旧房间样式。
 - Studio 预览猫头鹰使用 `?studio=1&art=1`。保留原布局的伙伴锚点、旋转和缩放。
 
@@ -220,7 +221,7 @@ renderer.setAnimationLoop((t) => { timer.update(t); partner.update(timer.getDelt
 
 ### 面数预算
 
-Linux 开发机使用 Node 遍历 `createOwl()` 生成的全部网格，含隐藏的闭眼线和杯子，共 11 个 Mesh、37,736 个三角面。实际绘制数量因姿态和阴影而变化。
+Linux 开发机使用 Node 遍历 `createOwl()` 生成的全部网格，含隐藏的闭眼线和杯子，共 11 个 Mesh、近景 150,824 个三角面（含 57,000 个短绒三角面），远景 93,824 个三角面。短绒随镜头拉远逐步剔除，实际绘制数量因姿态和阴影而变化。
 
 ## 机位
 

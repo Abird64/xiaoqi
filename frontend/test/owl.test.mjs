@@ -33,3 +33,28 @@ test('减少动态效果时仍能响应状态，待机时不眨眼、不伸展',
   owl.update(.1);
   assert.ok(head.rotation.x > .1);
 });
+
+test('猫头鹰的眼睛保留虹膜渐变，远景只剔除短绒', () => {
+  const owl = createOwl();
+  const iris = owl.group.getObjectByName('eye1').children[0].geometry.attributes.color;
+  assert.ok(iris.getX(0) < .2);
+  assert.ok(iris.array.some(value => value > .35));
+  const count = distance => {
+    owl.setDetail(distance);
+    let triangles = 0;
+    owl.group.traverse(node => {
+      if (!node.isMesh) return;
+      const geometry = node.geometry;
+      const drawn = Math.min(geometry.index.count,geometry.drawRange.count);
+      assert.equal(drawn % 3, 0);
+      assert.ok(drawn >= (node.userData.baseCount ?? geometry.index.count));
+      triangles += drawn / 3;
+    });
+    return triangles;
+  };
+  const near = count(1);
+  const mid = count(2.5);
+  const far = count(4);
+  assert.ok(near > mid && mid > far);
+  assert.equal(count(1),near);
+});

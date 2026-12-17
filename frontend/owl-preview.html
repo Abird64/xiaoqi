@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>小栖 · 角色校样</title>
+<style>body{margin:0;background:#ffefdf}canvas{display:block}</style>
+<canvas></canvas>
+<script type="module">
+import * as T from 'three';
+import { createOwl } from './src/scene/owl.js';
+
+const renderer = new T.WebGLRenderer({canvas:document.querySelector('canvas'),antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setClearColor(0xffefdf);
+const scene = new T.Scene();
+const camera = new T.OrthographicCamera(-1,1,1,-1,.01,10);
+camera.position.z = 4;
+scene.add(new T.HemisphereLight(0xfff5ec,0xffdfca,1.65));
+const light = new T.DirectionalLight(0xfff4e4,2.15);
+light.position.set(-3,5,4);
+scene.add(light);
+// 正交校样的接触阴影随三次绘制共用一张渐变贴图。
+const canvas = document.createElement('canvas');
+canvas.width = canvas.height = 128;
+const ctx = canvas.getContext('2d');
+const shade = ctx.createRadialGradient(64,64,0,64,64,64);
+shade.addColorStop(0,'rgba(90,48,22,.48)');
+shade.addColorStop(.62,'rgba(90,48,22,.21)');
+shade.addColorStop(1,'rgba(90,48,22,0)');
+ctx.fillStyle = shade;
+ctx.fillRect(0,0,128,128);
+const shadow = new T.Mesh(new T.PlaneGeometry(.76,.064),
+  new T.MeshBasicMaterial({map:new T.CanvasTexture(canvas),transparent:true,depthWrite:false}));
+scene.add(shadow);
+const owl = createOwl({height:1,reducedMotion:true});
+scene.add(owl.group);
+const head = owl.group.getObjectByName('owl-head');
+const body = head.parent;
+body.rotation.set(0,0,0);
+head.rotation.set(0,0,0);
+for (const s of [-1,1]) {
+  const wing = body.getObjectByName('wing'+s);
+  wing.rotation.set(-.72,-s*.69,0);
+  wing.scale.set(1,.84,1.28);
+}
+function render() {
+  renderer.setSize(innerWidth,innerHeight);
+  const half = Math.max(.5,1.12*innerHeight/innerWidth);
+  camera.top = half;
+  camera.bottom = -half;
+  camera.right = half*innerWidth/innerHeight;
+  camera.left = -camera.right;
+  camera.updateProjectionMatrix();
+  renderer.autoClear = false;
+  renderer.clear();
+  [0,Math.PI/2,Math.PI].forEach((angle,i)=>{
+    owl.group.rotation.y = angle;
+    owl.group.position.set((i-1)*.76,-.605,0);
+    shadow.position.set(owl.group.position.x,-.405,-.4);
+    renderer.render(scene,camera);
+  });
+}
+addEventListener('resize',render);
+render();
+</script>
+</html>
