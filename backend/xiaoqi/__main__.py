@@ -7,7 +7,10 @@ import logging
 
 def main() -> None:
     p = argparse.ArgumentParser(prog="xiaoqi", description="小栖 · 健康陪伴后端")
-    p.add_argument("--sim", action="store_true",
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--demo", action="store_true",
+                      help="答辩模式，临时数据库和七日示例步数，关闭后自动清理")
+    mode.add_argument("--sim", action="store_true",
                    help="模拟链路：无摄像头也能跑通（B 联调 / 演示兜底）")
     p.add_argument("--host", default=None)
     p.add_argument("--port", type=int, default=None)
@@ -20,7 +23,7 @@ def main() -> None:
         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
     )
     from .main import run
-    run(sim=args.sim, host=args.host, port=args.port, config=args.config)
+    run(sim=args.sim, demo=args.demo, host=args.host, port=args.port, config=args.config)
 
 
 if __name__ == "__main__":

@@ -70,7 +70,7 @@ export function makeWallpaperTexture() {
 
   // 菱形网格：周期 128px（一贴 4 周期），repeat(3,3) → 6m 墙 12 周期 ≈ 0.5m/周期
   const STEP = 128;
-  ctx.strokeStyle = 'rgba(214,196,164,0.85)';
+  ctx.strokeStyle = 'rgba(214,196,164,0.35)';
   ctx.lineWidth = 2;
   for (let oy = -STEP; oy <= 512 + STEP; oy += STEP) {
     for (let ox = -STEP; ox <= 512 + STEP; ox += STEP) {
@@ -90,7 +90,7 @@ export function makeWallpaperTexture() {
   }
 
   // 菱形中心的小四瓣花（参考图纹样的「花心」）
-  ctx.fillStyle = 'rgba(214,196,164,0.9)';
+  ctx.fillStyle = 'rgba(214,196,164,0.52)';
   for (let oy = 0; oy <= 512; oy += STEP) {
     for (let ox = -STEP; ox <= 512 + STEP; ox += STEP) {
       const cx = ox + ((oy / STEP) % 2 === 0 ? 0 : STEP / 2);

@@ -28,6 +28,13 @@ CREATE TABLE IF NOT EXISTS daily_drinks (
   cups INTEGER NOT NULL,
   last_ts INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS drink_entries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  day TEXT NOT NULL,
+  previous_ts INTEGER,
+  ml INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_drink_entries_day ON drink_entries(day);
 CREATE TABLE IF NOT EXISTS preferences (
   name TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -58,14 +65,54 @@ class Store:
             ).fetchone()
         return row or (0, None)
 
-    def record_drink(self, day: str, ts: int) -> int:
+    def _drink_details(self, day: str) -> dict:
+        row = self._conn.execute(
+            "SELECT cups,last_ts FROM daily_drinks WHERE day=?", (day,)
+        ).fetchone()
+        if row is None:
+            return {"count_today": 0, "last_ts": None}
+        entry, known, total = self._conn.execute(
+            "SELECT max(id),count(ml),sum(ml) FROM drink_entries WHERE day=?", (day,)
+        ).fetchone()
+        return {"count_today": row[0], "last_ts": row[1], "undo_id": entry,
+                "known_cups": known, "total_ml": total}
+
+    def drink_details(self, day: str) -> dict:
+        with self._lock:
+            return self._drink_details(day)
+
+    def record_drink(self, day: str, ts: int, ml: int | None = None) -> dict:
         with self._lock, self._conn:
+            # 旧库仅有每日汇总。保留旧时间供撤销恢复，绝不反推旧杯量。
+            self._conn.execute(
+                "INSERT INTO drink_entries(day,previous_ts,ml) VALUES "
+                "(?,(SELECT last_ts FROM daily_drinks WHERE day=?),?)", (day, day, ml))
             self._conn.execute(
                 "INSERT INTO daily_drinks VALUES (?,1,?) ON CONFLICT(day) DO UPDATE "
                 "SET cups=cups+1,last_ts=excluded.last_ts", (day, ts))
-            return self._conn.execute(
-                "SELECT cups FROM daily_drinks WHERE day=?", (day,)
-            ).fetchone()[0]
+            return self._drink_details(day)
+
+    def undo_drink(self, day: str, entry: int) -> dict | None:
+        with self._lock, self._conn:
+            row = self._conn.execute(
+                "SELECT id,previous_ts FROM drink_entries WHERE day=? ORDER BY id DESC LIMIT 1",
+                (day,)).fetchone()
+            if not row or row[0] != entry:
+                return None
+            self._conn.execute("DELETE FROM drink_entries WHERE id=?", (entry,))
+            if row[1] is None:
+                self._conn.execute("DELETE FROM daily_drinks WHERE day=?", (day,))
+            else:
+                self._conn.execute("UPDATE daily_drinks SET cups=cups-1,last_ts=? WHERE day=?",
+                                   (row[1], day))
+            return self._drink_details(day)
+
+    def check_samples(self, start: int, end: int) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT payload FROM events WHERE kind='sitting' AND ts BETWEEN ? AND ? "
+                "ORDER BY ts,id", (start, end)).fetchall()
+        return [json.loads(row[0]).get("sitting") or {} for row in rows]
 
     def daily_history(self, now: int) -> list[dict]:
         """东八区七个自然日。按事件时间取每日末次步数，抽检只统计独立 sitting 帧。"""
@@ -117,7 +164,7 @@ class Store:
                 and not (event.get("phone") or {})):
             return
         pose = event.get("pose") or {}
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute(
                 "INSERT INTO events(ts,kind,state,confidence,metrics,payload)"
                 " VALUES(?,?,?,?,?,?)",
@@ -129,11 +176,11 @@ class Store:
             if event.get("type") == "state" and "phone" in event:
                 steps = (event.get("phone") or {}).get("steps")
                 if isinstance(steps, int):
-                    day = time.strftime("%Y-%m-%d")
+                    day = time.strftime("%Y-%m-%d", time.gmtime(event.get("ts", now_ms()) / 1000 + 8 * 3600))
                     self._conn.execute(
                         "INSERT INTO steps(day,steps,ts) VALUES(?,?,?)"
                         " ON CONFLICT(day) DO UPDATE SET steps=excluded.steps,"
-                        " ts=excluded.ts",
+                        " ts=excluded.ts WHERE excluded.ts >= steps.ts",
                         (day, steps, event.get("ts", now_ms())),
                     )
                     # 另记一行 kind='phone'，否则 GET /api/history?kind=phone 查不到
@@ -143,7 +190,6 @@ class Store:
                         (event.get("ts", now_ms()), "phone", None, None, "{}",
                          json.dumps(event, ensure_ascii=False)),
                     )
-            self._conn.commit()
 
     def query(self, from_ms: int | None, to_ms: int | None,
               kind: str | None = None, limit: int = 5000) -> list[dict]:
@@ -153,7 +199,7 @@ class Store:
         if kind:
             sql += " AND kind = ?"
             args.append(kind)
-        sql += " ORDER BY ts DESC LIMIT ?"
+        sql += " ORDER BY ts DESC,id DESC LIMIT ?"
         args.append(max(1, min(limit, 20000)))
         with self._lock:
             rows = self._conn.execute(sql, args).fetchall()
@@ -193,7 +239,7 @@ class Store:
         else:
             sql += " AND kind IN (?,?,?)"
             args.extend(SAMPLE_KINDS)
-        sql += " ORDER BY ts DESC LIMIT ?"    # 先取「最近 N 条」
+        sql += " ORDER BY ts DESC,id DESC LIMIT ?"    # 先取「最近 N 条」
         args.append(max(1, min(limit, 20000)))
         with self._lock:
             rows = self._conn.execute(sql, args).fetchall()

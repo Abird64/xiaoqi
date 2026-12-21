@@ -152,3 +152,45 @@ def test_state_endpoint_includes_drink(tmp_path):
         assert len(days) == 7
         assert days[0]["cups"] == 1
         assert days[1]["cups"] is None
+
+
+def test_cup_sizes_undo_conflict_and_restart(tmp_path):
+    from xiaoqi.main import create_app
+
+    cfg = Config(token="tok-123", db_path=tmp_path / "cups.db")
+    url = "/api/ingest/drink/undo"
+    headers = {"X-Xiaoqi-Token": cfg.token}
+    with TestClient(create_app(cfg, sim=True)) as c:
+        for bad in (49, 1501, True, 200.5, "250"):
+            assert _post(c, ml=bad).status_code == 400
+        a = _post(c, device_id="a", ml=250).json()["drink"]
+        assert _post(c, device_id="a", ml=350).json()["deduped"]
+        b = _post(c, device_id="b", ml=350).json()["drink"]
+        assert b["total_ml"] == 600 and b["known_cups"] == 2
+        assert c.post(url, json={"undo_id": b["undo_id"]}).status_code == 401
+        assert c.post(url, headers=headers, json={"undo_id": a["undo_id"]}).status_code == 409
+        assert c.post(url, headers=headers, json={"undo_id": b["undo_id"]}).json()["drink"] == a
+        assert c.post(url, headers=headers, json={"undo_id": b["undo_id"]}).status_code == 409
+        corrected = _post(c, device_id="b", ml=150).json()["drink"]
+        assert corrected["total_ml"] == 400
+    with TestClient(create_app(cfg, sim=True)) as c:
+        assert c.get("/api/state").json()["drink"] == corrected
+        assert c.post(url, headers=headers, json={"undo_id": corrected["undo_id"]}).json()["drink"] == a
+        assert c.post(url, headers=headers, json={"undo_id": a["undo_id"]}).json()["drink"]["count_today"] == 0
+        assert c.get("/api/history/daily").json()["days"][0]["cups"] is None
+
+
+def test_old_daily_totals_are_preserved(tmp_path):
+    from xiaoqi.store.db import Store
+
+    store = Store(tmp_path / "legacy.db")
+    day = "2026-12-18"
+    with store._conn:
+        store._conn.execute("INSERT INTO daily_drinks VALUES(?,?,?)", (day, 3, 123))
+    result = store.record_drink(day, 200, 350)
+    assert result["known_cups"] == 1 and result["total_ml"] == 350
+    assert result["count_today"] == 4
+    assert store.undo_drink("2026-12-19", result["undo_id"]) is None
+    assert store.undo_drink(day, result["undo_id"])["undo_id"] is None
+    assert store.drink_snapshot(day) == (3, 123)
+    store.close()

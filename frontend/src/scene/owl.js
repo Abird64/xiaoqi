@@ -1,3 +1,4 @@
+import { createAttention } from '../owl-attention.js';
 import { heldGlass } from './glass.js';
 import { makeUpperLid } from './owl-lid.js';
 import { pile } from './owl-fleece.js';
@@ -351,6 +352,7 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
   const fabric = fleece();
   const body = joint(group,'owl-body',0,.2,0);
   const head = joint(body,'owl-head',0,.508,0);
+  const attention = createAttention();
   const feet = buildBody(body,fabric);
   const {eyes,face,jaw} = buildHead(head,fabric);
   const wings = sides.map(s=>buildWing(body,s,fabric));
@@ -378,6 +380,10 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
   // 桌杯位于伙伴局部左前方。先转头，再伸翼，整个手势独立于协议姿态。
   const pointDuration = 2.45;
   let cueStart = -Infinity, stretchStart = -Infinity;
+  let helloStart = -Infinity;
+  function greet() {
+    if (!reducedMotion) helloStart=time;
+  }
   let joyStart = -Infinity;
   function celebrate() {
     if (!reducedMotion && state !== 'away' && state !== 'drinking') joyStart = time;
@@ -392,7 +398,7 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
       stretchStart = Math.max(time,cueStart+pointDuration);
     }
   }
-  function update(dt=1/60) {
+  function update(dt=1/60, interactive=false) {
     if (dt < 0) return; // 首帧时间戳可能早于场景组装完成时刻
     if (!reducedMotion) time += dt;
     const k = 1-Math.exp(-6*dt);
@@ -450,6 +456,21 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
     head.rotation.x -= .12*joy;
     head.rotation.z += .09*joy;
     head.rotation.y -= 1.16*turn;
+    // 初见时先转向书桌外的来客，再轻点一下头。叠加动作不切换姿态。
+    const greeting = time-helloStart;
+    if (greeting < 2.8 && !pose.sip && !pose.away) {
+      const turnToGuest = T.MathUtils.smoothstep(greeting,0,.55) * (1-T.MathUtils.smoothstep(greeting,2,2.8));
+      head.rotation.y = T.MathUtils.lerp(head.rotation.y,-.76,turnToGuest);
+      head.rotation.z += .14*turnToGuest;
+      head.rotation.x += .14*Math.sin(greeting*5)*turnToGuest;
+    }
+    // 只叠加到空闲头部，不改变姿态或抢占提醒、喝水和导览。
+    const attentive = interactive && !reducedMotion && greeting >= 2.8 &&
+      state !== 'away' && state !== 'drinking' && !look && !joy && stretch < .1;
+    const gaze = attention.tick(dt, attentive);
+    head.rotation.y += gaze.yaw * .6;
+    head.rotation.x -= gaze.pitch * .55;
+    head.rotation.z += gaze.roll * .65;
     const blink = 1-T.MathUtils.smoothstep(Math.abs(time%4.7-3.6),.03,.14);
     const closed = Math.max(blink,stretch,pose.sip);
     jaw.scale.y = Math.max(.05,joy);
@@ -497,7 +518,7 @@ export function createOwl({height=1.15, reducedMotion=false}={}) {
 
   }
   update(0);
-  return {group,update,setDetail,remind,celebrate,getState:()=>state,getPose:()=>({...pose}),setState(next) {
+  return {group,update,setDetail,remind,celebrate,greet,attention,getState:()=>state,getPose:()=>({...pose}),setState(next) {
     if (!Object.hasOwn(poses,next)) return false;
     if (next === 'away' || next === 'drinking') cueStart = stretchStart = joyStart = -Infinity;
     state = next;

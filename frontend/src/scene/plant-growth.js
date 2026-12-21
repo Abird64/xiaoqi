@@ -30,7 +30,7 @@ const LEAF_SCALE = { seed: 0.45, sprout: 0.55, seedling: 0.75, bloom: 1 };
 const DAY = 86400_000;
 const TZ8 = 8 * 3600_000; // UTC+8 墙钟口径（项目时间戳红线）
 
-export function createPlantGrowth(plantGroup, { onStageChange } = {}) {
+export function createPlantGrowth(plantGroup, { onStageChange, onGoal } = {}) {
   // ---- 收集 书架盆栽的叶片支点，记初始 scale（切阶段按比例回设，防重复乘） ----
   const leaves = [];
   for (let i = 0; i < 9; i++) {
@@ -48,20 +48,55 @@ export function createPlantGrowth(plantGroup, { onStageChange } = {}) {
   seed.visible = false;
   plantGroup.add(seed);
 
-  // ---- 小花 ×3（bloom 专属：白/粉小球点缀叶丛顶部，low-poly 够用） ----
-  const flowerMat = new THREE.MeshStandardMaterial({ color: 0xf2d8e4, roughness: 0.8, flatShading: true });
-  const flowerMatB = new THREE.MeshStandardMaterial({ color: 0xf7f4ec, roughness: 0.8, flatShading: true });
+  // 花茎长过叶尖，花冠朝向房间，在默认机位也能看清。
   const flowers = [];
-  [[-0.02, 0.343, 0.012, flowerMat], [0.018, 0.334, -0.014, flowerMatB], [0.008, 0.352, 0.02, flowerMat]].forEach(
-    ([x, y, z, mat], i) => {
-      const f = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 6), mat);
-      f.name = `plant-flower-${i}`;
-      f.position.set(x, y, z);
-      f.visible = false;
-      plantGroup.add(f);
-      flowers.push(f);
+  const petalsByFlower = [];
+  const pot = plantGroup.getObjectByName('plant-pot');
+  const plain = pot?.material.color.clone();
+  const glaze = new THREE.Color(0x79b6a4);
+  let streak = 0, opening = 0;
+  const sphere = new THREE.SphereGeometry(1, 12, 8);
+  const pollen = new THREE.MeshStandardMaterial({color:0xffac32});
+  const stem = new THREE.MeshStandardMaterial({color:0x618542});
+  for (const [i,x] of [-.066, 0, .068].entries()) {
+    const flower = new THREE.Group();
+    flower.name = `plant-flower-${i}`;
+    const h = i === 1 ? .455 : .386;
+    const stalk = new THREE.Mesh(new THREE.CylinderGeometry(.004,.005,h-.14,8),stem);
+    stalk.position.set(x,(h+.14)/2,0);
+    flower.add(stalk);
+    const head = new THREE.Group();
+    head.position.set(x,h,0);
+    head.rotation.set(-.35,(i-1)*.32,0);
+    const petals = new THREE.MeshStandardMaterial({color:i===1 ? 0xfff2cf : 0xff8793});
+    for (let n=0;n<5;n++) {
+      const petal = new THREE.Mesh(sphere,petals);
+      petal.rotation.z=n*2*Math.PI/5;
+      petal.translateY(.028);
+      petal.scale.set(.019,.027,.012);
+      head.add(petal);
     }
-  );
+    const center = new THREE.Mesh(sphere,pollen);
+    center.position.z=.011;
+    center.scale.setScalar(.018);
+    petalsByFlower.push(petals);
+    head.add(center);
+    flower.add(head);
+    flower.visible=false;
+    plantGroup.add(flower);
+    flowers.push(flower);
+  }
+
+  const colors = new Map();
+  for (const {mesh} of leaves) mesh.traverse(o=>{
+    if (o.material?.color) colors.set(o.material,o.material.color.clone());
+  });
+  let goal=6000, fresh=false, vitality=1, wave=0, celebratedDay=null;
+  const gold=new THREE.Color(0xe3ad41);
+  function tint(level) {
+    vitality=level;
+    for (const [material,green] of colors) material.color.copy(green).lerp(gold,1-level);
+  }
 
   let stageKey = null;
   let progress = null;
@@ -84,17 +119,27 @@ export function createPlantGrowth(plantGroup, { onStageChange } = {}) {
     const k = LEAF_SCALE[stage.key];
     leaves.forEach(({ mesh, rest }, i) => {
       mesh.visible = i < n;
+      // 头两片叶子朝两侧展开，避免从正面看时重合。
+      mesh.rotation.z = stage.key === 'sprout' ? (i === 0 ? .52 : -.36) : 0;
       mesh.scale.set(rest.x * k, rest.y * k, rest.z * k); // 绝对回设，不 multiply（防累乘）
     });
     seed.visible = stage.key === 'seed';
-    flowers.forEach((f) => { f.visible = stage.key === 'bloom'; });
+    const bloom = stage.key === 'bloom';
+    opening = bloom && notify && previous ? 1.8 : 0;
+    flowers.forEach(f => {
+      f.visible = bloom;
+      f.scale.setScalar(opening ? .01 : 1);
+    });
 
     if (notify && previous && stage.min > previous.min && typeof onStageChange === 'function') {
+      wave=1.6;
       onStageChange(stage.label, total);
     }
   }
 
-  function recompute(notify=false) {
+  function recompute(notify=false, historyChanged=false) {
+    // 断流时保留最后一次成功计算的形态和叶色，首次打开仍能回放本地历史。
+    if (!fresh && progress && !historyChanged) return;
     const today = dayOf(Date.now());
     const days = new Map();
     for (const sample of [...history,live]) {
@@ -104,15 +149,35 @@ export function createPlantGrowth(plantGroup, { onStageChange } = {}) {
       if (!days.has(day) || days.get(day).ts <= sample.ts) days.set(day,sample);
     }
     if (!days.size) {
+      tint(1);
+      streak = 0;
+      if (pot) pot.material.color.copy(plain);
       progress = null;
       stageKey = null;
-      leaves.forEach(({mesh,rest}) => { mesh.visible = true; mesh.scale.copy(rest); });
+      leaves.forEach(({mesh,rest}) => { mesh.visible = true; mesh.rotation.z=0; mesh.scale.copy(rest); });
       seed.visible = false;
       flowers.forEach(f => { f.visible = false; });
       return;
     }
     let total = 0;
     for (const sample of days.values()) total += sample.steps;
+    // 不给尚未结束的今天扣分。缺记录的日子不参与，恢复速度是衰减的两倍。
+    let level=1;
+    for (let d=today-6; d<=today; d++) {
+      const sample=days.get(d);
+      if (!sample) continue;
+      if (sample.steps>=goal) level=Math.min(1,level+.32);
+      else if (d<today) level=Math.max(.2,level-.16);
+    }
+    tint(level);
+    // 只奖励有记录的连续达标日。今天尚未结束时，先保留截至昨天的连续天数。
+    const last = days.get(today)?.steps >= goal ? today : today-1;
+    streak = 0;
+    while (days.get(last-streak)?.steps >= goal) streak++;
+    if (pot) pot.material.color.copy(streak>=3 ? glaze : plain);
+    petalsByFlower.forEach((mat,i)=>{
+      mat.color.setHex(i===1 ? 0xfff2cf : streak>=5 ? 0xb295ee : 0xff8793);
+    });
     const stage = stageFor(total);
     const next = STAGES.find(s=>s.min>total);
     progress = {label:stage.label,total,next:next?.label,remaining:next ? next.min-total : 0};
@@ -120,13 +185,47 @@ export function createPlantGrowth(plantGroup, { onStageChange } = {}) {
   }
 
   return {
-    updateFromSteps(steps,ts,notify=false) {
+    setGoal(value) {
+      if (!Number.isInteger(value) || value<100 || value>100000) return;
+      goal=value;
+      recompute();
+    },
+    get vitality() { return vitality; },
+    get goal() { return goal; },
+    get streak() { return streak; },
+    tick(dt) {
+      if (opening>0) {
+        opening=Math.max(0,opening-dt);
+        flowers.forEach((f,i)=>{
+          const amount=THREE.MathUtils.smoothstep(1.8-opening,.24*i,1.2+.24*i);
+          f.scale.setScalar(.01+.99*amount);
+        });
+      }
+      if (wave<=0) return;
+      wave=Math.max(0,wave-dt);
+      for (const [i,{mesh}] of leaves.entries()) {
+        mesh.rotation.x=.16*wave*Math.sin(12*wave+i*.75);
+      }
+    },
+    updateFromSteps(steps,ts,notify=false,synced=true) {
+      fresh=synced;
+      const previous=live;
       if (Number.isFinite(steps) && Number.isFinite(ts) && (!live || ts >= live.ts)) {
+        if (live && dayOf(ts)>dayOf(live.ts)) history.push(live);
         live = {steps,ts};
+        const day=dayOf(ts);
+        const met=steps>=goal && day===dayOf(Date.now());
+        if (fresh && met && celebratedDay!==day) {
+          celebratedDay=day;
+          if (notify && (!previous || dayOf(previous.ts)!==day || previous.steps<goal)) {
+            wave=1.6;
+            onGoal?.(goal);
+          }
+        }
       }
       recompute(notify);
     },
-    async refreshFromHistory() {
+    async refreshFromHistory({ historyChanged=false }={}) {
       const to = Date.now();
       const from = (dayOf(to)-6)*DAY-TZ8;
       try {
@@ -142,7 +241,7 @@ export function createPlantGrowth(plantGroup, { onStageChange } = {}) {
           }
         }
         history = [...latest.values()];
-        recompute();
+        recompute(false, historyChanged);
       } catch {
         // 网络异常时保留上一次成功同步的记录。
       }

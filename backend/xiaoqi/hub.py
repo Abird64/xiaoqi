@@ -50,20 +50,20 @@ class Hub:
         return len(self._clients)
 
     # ---------- 发布 ----------
-    def publish_threadsafe(self, event: dict) -> None:
+    def publish_threadsafe(self, event: dict, *, persisted: bool = False) -> None:
         """线程侧入口（采集线程 / 行为线程用）。事件循环没绑好就丢弃。"""
         if self._loop is None or self._loop.is_closed():
             return
         try:
-            asyncio.run_coroutine_threadsafe(self.publish(event), self._loop)
+            asyncio.run_coroutine_threadsafe(self.publish(event, persisted=persisted), self._loop)
         except RuntimeError:  # 循环正在关闭
             log.debug("事件循环已关闭，丢弃事件 %s", event.get("type"))
 
-    async def publish(self, event: dict) -> None:
+    async def publish(self, event: dict, *, persisted: bool = False) -> None:
         event.setdefault("v", PROTOCOL_VERSION)
         event.setdefault("ts", now_ms())
         self._merge_snapshot(event)
-        if self._on_event:
+        if self._on_event and not persisted:
             try:
                 res = self._on_event(event)
                 if asyncio.iscoroutine(res):

@@ -267,3 +267,18 @@ test('离座落地后支撑脚不滑动，中途返回恢复座位',()=>{
   owl.update(2);
   assert.ok(start.distanceTo(body.position)<.001);
 });
+
+test('摸头带来短暂点头，不改变姿态，喝水时不叠加', () => {
+  const owl = createOwl();
+  const head = owl.group.getObjectByName('owl-head');
+  owl.update(0, true);
+  const baseline = head.rotation.x;
+  owl.attention.tap();
+  for (let i=0; i<12; i++) owl.update(1/60,true);
+  assert.ok(head.rotation.x > baseline + .06);
+  assert.equal(owl.getState(), 'upright');
+  owl.setState('drinking');
+  owl.update(1/60,true);
+  assert.equal(owl.getState(), 'drinking');
+  assert.equal(owl.attention.tick(0,false).roll, 0);
+});

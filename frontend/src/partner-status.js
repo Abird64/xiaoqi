@@ -8,9 +8,16 @@ export const actions = {
   unknown:    { text: '安静待机', tone: 'idle' },
 };
 
-export function describeCheck(result) {
+export function describeCheck(result, source) {
+  if (source === 'sim') return {text:'演示中未启用',tone:'idle'};
+  if (source === null) return {text:'抽检未就绪',tone:'warn'};
   if (result?.error || result?.ok === false) return {text:'抽检失败',tone:'idle'};
   if (!result?.state) return {text:'等待首次抽检',tone:'idle'};
+  if (result.reason === 'no_person') return {text:'未检测到人',tone:'idle'};
+  if (result.reason === 'no_person_away') return {text:'连续未见人',tone:'idle'};
+  if (['missing_face_kpts','edge_clipped'].includes(result.reason)) {
+    return {text:'请调整镜头',tone:'idle'};
+  }
   switch (result.state) {
     case 'normal':
     case 'upright':

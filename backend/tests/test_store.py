@@ -81,3 +81,14 @@ def test_daily_history_utc8_and_missing_samples(tmp_path):
         assert store.daily_history(midnight)[0]["steps"] == 0
     finally:
         store.close()
+
+
+def test_steps_day_uses_event_time_in_utc8(tmp_path):
+    store = Store(tmp_path / "midnight.db")
+    try:
+        store.write_event(_state_event(57599999, steps=8000))
+        store.write_event(_state_event(57600000, steps=0))
+        rows = store._conn.execute("SELECT day,steps FROM steps ORDER BY day")
+        assert [tuple(r) for r in rows] == [("1970-01-01", 8000), ("1970-01-02", 0)]
+    finally:
+        store.close()

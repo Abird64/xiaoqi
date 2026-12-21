@@ -14,7 +14,13 @@ PID_F=/tmp/xiaoqi-frontend.pid
 
 stop_all() {
   for f in "$PID_F" "$PID_B"; do
-    [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null && rm -f "$f"
+    # 按进程组杀：pid 文件记的是组长（见下面的启动段），
+  # 只 kill 组长的话 npm → sh → node vite 三层里的子进程会留下来占着端口。
+  if [ -f "$f" ]; then
+    pgid=$(cat "$f" 2>/dev/null)
+    [ -n "$pgid" ] && kill -TERM -- "-$pgid" 2>/dev/null
+    rm -f "$f"
+  fi
   done
   # 兜底：清掉残留进程（[x] 写法避免 pkill 匹配到自身）
   pkill -f "[p]ython -m xiaoqi" 2>/dev/null
@@ -26,8 +32,27 @@ if [ "${1:-}" = "stop" ]; then stop_all; exit 0; fi
 
 # —— 卡死/占端口的僵尸实例先清掉（vite 8 有 HMR 冻结的已知上游 bug，
 #    卡死后 curl 不通但端口仍 LISTEN，会让上面「已在运行」误判）——
-if curl -sf -m 3 http://127.0.0.1:8000/api/health >/dev/null 2>&1; then
+if health=$(curl -sf -m 3 http://127.0.0.1:8000/api/health); then
   BACK_OK=1
+  # 桌面入口请求真机时，只切换本脚本启动的模拟后端。
+  if [ "${1:-}" = real ] && [[ "$health" =~ \"sim\":[[:space:]]*true ]]; then
+    pid=$(cat "$PID_B" 2>/dev/null)
+    if [[ "$pid" =~ ^[1-9][0-9]*$ ]] &&
+       [ "$(readlink "/proc/$pid/cwd")" = "$ROOT/backend" ] &&
+       [ "$(tr '\0' ' ' < "/proc/$pid/cmdline")" = "$PY -m xiaoqi --sim --port 8000 " ]; then
+      echo "→ 正在从模拟模式切换到真机模式…"
+      kill -TERM "$pid" || exit 1
+      for i in {1..50}; do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep .2
+      done
+      if kill -0 "$pid" 2>/dev/null; then echo "模拟后端尚未退出，请稍后重试。"; exit 1; fi
+      BACK_OK=0
+    else
+      echo "8000 端口有独立启动的模拟后端，请先关闭它再打开真机模式。"
+      exit 1
+    fi
+  fi
 else
   BACK_OK=0
   # 端口被占但 /api/health 不通 = 半死实例，杀掉
@@ -50,8 +75,11 @@ fi
   MODE=""; [ "${1:-}" = "real" ] || MODE="--sim"
   cd "$ROOT/backend"
   # setsid：完全脱离终端会话，关掉终端窗口进程也不会被挂断
-  setsid nohup "$PY" -m xiaoqi $MODE --port 8000 >"$LOG_B" 2>&1 &
-  echo $! > "$PID_B"
+  # setsid 会 fork：外层 $! 拿到的是转瞬即逝的中间进程（实测记下的 pid
+  # 早已退出，真正的服务还在跑，stop 命令因此杀不掉它）。
+  # 让 setsid 内部记自己的 pid 再 exec，pid 文件里才是真正的进程组长。
+  setsid bash -c "echo \$\$ > '$PID_B'; exec '$PY' -m xiaoqi $MODE --port 8000" \
+    >"$LOG_B" 2>&1 </dev/null &
   cd "$ROOT"
   for i in $(seq 1 30); do
     curl -sf http://127.0.0.1:8000/api/health >/dev/null 2>&1 && break
@@ -65,7 +93,10 @@ fi
   && echo "前端已在运行（:5173）" \
   || {
   echo "→ 启动前端（Vite :5173）…"
-  (cd "$ROOT/frontend" && setsid nohup npm run dev >"$LOG_F" 2>&1 & echo $! > "$PID_F")
+  # 同后端：npm → sh → node vite 三层，pid 要记最外层的组长，
+  # 停的时候按进程组杀，否则父进程退了子进程还在。
+  (cd "$ROOT/frontend" && setsid bash -c "echo \$\$ > '$PID_F'; exec npm run dev" \
+    >"$LOG_F" 2>&1 </dev/null &)
   for i in $(seq 1 30); do
     curl -sf http://127.0.0.1:5173 >/dev/null 2>&1 && break
     [ "$i" = 30 ] && { echo "❌ 前端 30s 未就绪，日志：$LOG_F"; exit 1; }
@@ -90,5 +121,6 @@ else
   echo "⚠ 浏览器自动打开失败——手动复制这个地址到浏览器："
   echo "    http://localhost:5173"
 fi
-echo "停止：./启动小栖.sh stop（关掉浏览器不影响服务；关终端窗口也不会杀进程）"
+echo "停止：网页里点「电脑设置 → 退出」或工具条的「退出」钮；也可以 ./启动小栖.sh stop"
+echo "      （关掉浏览器不影响服务；关终端窗口也不会杀进程）"
 echo "（若双击桌面图标无反应：右键图标 →「允许启动」后再双击）"

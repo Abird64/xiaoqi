@@ -1,3 +1,4 @@
+import { buildKeyboard, buildMouse, buildMonitor } from './workstation.js';
 import { addGlassParts } from './glass.js';
 /**
  * 家具与陈设 —— XQ-003「M3-1 房间骨架补齐」+ XQ-009「视觉精修」
@@ -31,7 +32,7 @@ import { addGlassParts } from './glass.js';
  */
 import { furnishShelf } from './study-details.js';
 import * as THREE from 'three';
-import { PALETTE, clay, glow, roundedBox, NAME } from './materials.js';
+import { PALETTE, clay, roundedBox, NAME } from './materials.js';
 import { makeWallpaperTexture, makeFloorTexture, makeCityTexture } from './textures.js';
 
 export const ROOM = { size: 6, wallHeight: 3 };
@@ -184,20 +185,17 @@ function buildDesk() {
   top.receiveShadow = true;
   group.add(top);
 
-  // 桌腿：靠近落地窗侧 (z = -2.45)
-  const legNorth = roundedBox(DESK_D - 0.08, DESK_H - 0.05, 0.06, 0.02, woodMat);
-  legNorth.name = 'desk-leg-north';
-  legNorth.position.set(-1.50, (DESK_H - 0.05) / 2, -2.45);
-  legNorth.castShadow = true;
-  group.add(legNorth);
-
-  // 桌腿：靠内侧 (z = -0.45)
-  const legSouth = roundedBox(DESK_D - 0.08, DESK_H - 0.05, 0.06, 0.02, woodMat);
-  legSouth.name = 'desk-leg-south';
-  legSouth.position.set(-1.50, (DESK_H - 0.05) / 2, -0.45);
-  legSouth.castShadow = true;
-  group.add(legSouth);
-
+  // 四根外撇桌腿与横撑
+  for(const z of [-2.45,-.45]) {
+    for (const side of [-1,1]) {
+      const leg=roundedBox(.074,.566,.078,.006,woodMat);
+      leg.position.set(-1.5+side*.24,.447,z);
+      leg.rotation.z=side*.12;
+      leg.name='oak-leg';
+      leg.castShadow=true;
+      group.add(leg);
+    }
+  }
   // 横撑（加固梁）
   const brace = roundedBox(0.04, 0.05, DESK_L - 0.2, 0.015, woodMat);
   brace.name = 'desk-brace';
@@ -216,16 +214,23 @@ function buildChair() {
   group.position.set(-2.18, 0, -1.45);
   group.rotation.set(0, -1.571, 0);
 
-  const seatMat = clay(PALETTE.chair);
+  const seatMat = clay(0xeadac6);
   const metalMat = clay(0x7f8286, { roughness: 0.75 });
 
-  const seat = roundedBox(0.46, 0.06, 0.44, 0.03, seatMat);
+  const seat = roundedBox(.46,.062,.44,.031,seatMat);
   seat.name = 'chair-seat';
   seat.position.set(0, SEAT_H, 0);
   seat.castShadow = true;
   group.add(seat);
 
-  const backRest = roundedBox(0.44, 0.46, 0.06, 0.03, seatMat);
+  const backRest = roundedBox(.44,.46,.061,.03,seatMat);
+  // 横向弯曲靠背，两翼向座位包拢。
+  const shell = backRest.geometry.attributes.position;
+  for (let i=0;i<shell.count;i++) {
+    const x = shell.getX(i)/.22;
+    shell.setZ(i,shell.getZ(i)-.043*x*x);
+  }
+  backRest.geometry.computeVertexNormals();
   backRest.name = 'chair-back';
   backRest.position.set(0, SEAT_H + 0.26, 0.2);
   backRest.rotation.x = -0.12;
@@ -234,7 +239,7 @@ function buildChair() {
 
   const lumbar = roundedBox(0.32, 0.20, 0.05, 0.02, seatMat);
   lumbar.name = 'chair-lumbar';
-  lumbar.position.set(0, 0.59, 0.245);
+  lumbar.position.set(0, 0.59, 0.157);
   lumbar.rotation.x = -0.12;
   lumbar.castShadow = true;
   group.add(lumbar);
@@ -261,81 +266,6 @@ function buildChair() {
     group.add(caster);
   }
   return group;
-}
-
-// ============================================================
-// 显示器组（贴窗墙，面朝 +z 房间内）
-// ============================================================
-
-function buildMonitor() {
-  const group = new THREE.Group();
-  group.name = NAME.monitor;
-  group.position.set(-1.3, 0.609, -1.45); // 底座落在桌面顶面 0.609（此前悬空 1.1cm）
-  group.rotation.set(0, -1.571, 0);
-  group.scale.setScalar(1.2);
-
-  const frameMat = clay(PALETTE.frameSilver, { roughness: 0.7, metalness: 0.35 });
-
-  const base = roundedBox(0.28, 0.02, 0.2, 0.01, frameMat);
-  base.name = 'monitor-base';
-  base.position.set(0, 0.01, 0);
-  base.castShadow = true;
-  group.add(base);
-
-  const stem = roundedBox(0.05, 0.16, 0.05, 0.015, frameMat);
-  stem.name = 'monitor-stem';
-  stem.position.set(0, 0.1, 0);
-  stem.castShadow = true;
-  group.add(stem);
-
-  const body = roundedBox(0.6, 0.36, 0.03, 0.012, frameMat);
-  body.name = 'monitor-body';
-  body.position.set(0, 0.37, 0);
-  body.castShadow = true;
-  group.add(body);
-
-  const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.3), glow(PALETTE.screen, 0.32));
-  screen.name = NAME.screen;
-  screen.position.set(0, 0.37, 0.017);
-  group.add(screen);
-
-  const anchor = new THREE.Object3D();
-  anchor.name = NAME.screenAnchor;
-  anchor.position.set(0, 0.37, 0.02);
-  group.add(anchor);
-
-
-  return group;
-}
-
-function buildKeyboard() {
-  const group = new THREE.Group();
-  group.name = NAME.keyboard;
-  group.position.set(-1.65, 0.619, -1.45); // 键盘底 = 组原点-0.01，落在桌面 0.609
-  group.rotation.set(0, -1.571, 0);
-  const base = roundedBox(0.42, 0.02, 0.14, 0.008, clay(0x6f7378, { roughness: 0.75 }));
-  base.name = 'keyboard-base';
-  base.castShadow = true;
-  base.receiveShadow = true;
-  group.add(base);
-  for (let r = 0; r < 3; r++) {
-    for (let c = 0; c < 10; c++) {
-      const key = roundedBox(0.032, 0.008, 0.028, 0.003, clay(0xa8acb0, { roughness: 0.8 }));
-      key.name = `key-${r}-${c}`;
-      key.position.set(-0.185 + c * 0.041, 0.014, -0.045 + r * 0.042);
-      group.add(key);
-    }
-  }
-  return group;
-}
-
-function buildMouse() {
-  const mouse = roundedBox(0.06, 0.035, 0.1, 0.026, clay(0x6f7378, { roughness: 0.7 }));
-  mouse.name = NAME.mouse;
-  mouse.position.set(-1.65, 0.627, -0.999); // 鼠标底 = 组 y-0.0175，落在桌面 0.609
-  mouse.rotation.set(0, -1.771, 0);
-  mouse.castShadow = true;
-  return mouse;
 }
 
 // ============================================================
@@ -415,7 +345,7 @@ function buildClock() {
   // 旧版指针以自身中心为枢轴且中心偏离轴心 13~19mm —— 尾部悬空、不接轴帽；
   // 长度也短（时针 0.032 / 分针 0.045，仅为半径 0.090 的 36%/50%）。
   // 新比例：时针 0.045（半径 50%）、分针 0.065（72%，略过刻度圈外缘 0.064）；
-  // 角度取经典 10:10：时针 +0.96 rad（逆时针 55°）、分针 −1.05 rad（顺时针 60°），两侧对称。
+  // 初值 10:10，场景挂载后跟随昼夜时钟。
   const hour = roundedBox(0.008, 0.045, 0.003, 0.001, darkMat);
   hour.name = 'clock-hand-hour';
   hour.geometry.translate(0, 0.0225, 0); // 枢轴 = 底端，转动中心回到轴帽
@@ -498,54 +428,78 @@ function buildMirror() {
   group.position.set(-2.96, 1.42, -0.356);
   group.rotation.y = Math.PI / 2;
 
-  const frame = new THREE.Mesh(
-    new THREE.TorusGeometry(0.4, 0.04, 8, 26),
-    clay(PALETTE.mirrorFrame, { roughness: 0.65 })
-  );
-  frame.name = 'mirror-frame';
-  frame.scale.set(1, 1.35, 1);
-  frame.castShadow = true;
-  group.add(frame);
+  // 同心拱顶，底角与书房护墙板的圆角呼应。背板紧贴墙面。
+  function arch(inset) {
+    const r = .348 - inset, base = -.45 + inset, corner = .078 - inset;
+    const path = new THREE.Shape();
+    path.moveTo(r, base + corner);
+    path.lineTo(r, .108);
+    path.absarc(0, .108, r, 0, Math.PI, false);
+    path.lineTo(-r, base + corner);
+    path.absarc(-r + corner, base + corner, corner, Math.PI, 1.5 * Math.PI, false);
+    path.lineTo(r - corner, base);
+    path.absarc(r - corner, base + corner, corner, 1.5 * Math.PI, 2 * Math.PI, false);
+    return path;
+  }
 
-  // 镜面：场景无 envMap，metalness 0.6→0.35 保亮度、roughness 0.1→0.06 收紧高光（XQ-018）
-  const glass = new THREE.Mesh(
-    new THREE.CircleGeometry(0.385, 26),
-    new THREE.MeshStandardMaterial({ color: 0xdde8f0, roughness: 0.06, metalness: 0.35 })
-  );
+  function layer(name, inset, color, z, depth, bevel) {
+    const geo = new THREE.ExtrudeGeometry(arch(inset), {
+      curveSegments: 32, depth, bevelSegments: 4, bevelSize: bevel, bevelThickness: bevel,
+    });
+    const piece = new THREE.Mesh(geo, clay(color, { roughness: .58 }));
+    piece.name = name;
+    piece.position.z = z;
+    piece.castShadow = true;
+    group.add(piece);
+  }
+  layer('mirror-frame', 0, PALETTE.mirrorFrame, -.03, .035, .009);
+  layer('mirror-beading', .022, 0xe9c88f, .013, .003, .003);
+  layer('mirror-recess', .031, 0x77533b, .019, .002, .002);
+
+  // 烘焙柔和的窗格与天光，不额外渲染第二遍房间。
+  const canvas = document.createElement('canvas');
+  canvas.width = 384;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+  const sky = ctx.createLinearGradient(55, 0, 320, 512);
+  sky.addColorStop(0, '#93b2b5');
+  sky.addColorStop(.52, '#d8e4df');
+  sky.addColorStop(1, '#f1ddbb');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, 384, 512);
+  ctx.save();
+  ctx.translate(95, 54);
+  ctx.transform(1, -.16, 0, 1, 0, 0);
+  ctx.filter = 'blur(7px)';
+  ctx.fillStyle = 'rgba(255,252,228,.49)';
+  for (const x of [0, 128]) for (const y of [0, 175]) ctx.fillRect(x, y, 112, 155);
+  ctx.restore();
+  ctx.fillStyle = 'rgba(255,255,255,.18)';
+  ctx.transform(1, 0, -.65, 1, 0, 0);
+  for (const [x, width] of [[296, 38], [350, 10]]) ctx.fillRect(x, 0, width, 512);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const face = new THREE.ShapeGeometry(arch(.036), 40);
+  const { position, uv } = face.attributes;
+  for (let i = 0; i < position.count; i++) {
+    uv.setXY(i, position.getX(i) / .624 + .5, (position.getY(i) + .414) / .834);
+  }
+  const glass = new THREE.Mesh(face, new THREE.MeshBasicMaterial({ map }));
   glass.name = 'mirror-glass';
-  glass.scale.set(1, 1.35, 1);
-  glass.position.x = -0.014;
+  glass.position.z = .024;
   group.add(glass);
 
-  // 镜面反光 streak：窗光在镜面上的两道斜向高光（XQ-018）
-  // 自绘将向 alpha 渐变（两端淡出），避免硬边白带读作贴纸
-  const sheenTex = () => {
-    const c = document.createElement('canvas');
-    c.width = 128;
-    c.height = 16;
-    const ctx = c.getContext('2d');
-    const grad = ctx.createLinearGradient(0, 0, 128, 0);
-    grad.addColorStop(0, 'rgba(255,255,255,0)');
-    grad.addColorStop(0.5, 'rgba(255,255,255,1)');
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 128, 16);
-    return new THREE.CanvasTexture(c);
-  };
-  const sheenMat = (op) => new THREE.MeshBasicMaterial({
-    map: sheenTex(), transparent: true, opacity: op, depthWrite: false,
-  });
-  const sheen0 = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.05), sheenMat(0.55));
-  sheen0.name = 'mirror-sheen-0';
-  sheen0.position.set(0, 0.10, 0.002);
-  sheen0.rotation.z = -0.55;
-  group.add(sheen0);
-
-  const sheen1 = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.035), sheenMat(0.35));
-  sheen1.name = 'mirror-sheen-1';
-  sheen1.position.set(-0.05, -0.16, 0.002);
-  sheen1.rotation.z = -0.55;
-  group.add(sheen1);
+  const brass = clay(0xd9ae67, { metalness: .15, roughness: .48 });
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(.038, .006, 10, 48), brass);
+  ring.position.set(0, .483, -.009);
+  group.add(ring);
+  const pin = new THREE.Mesh(new THREE.SphereGeometry(.016, 24, 12), brass);
+  pin.position.set(0, .505, -.002);
+  group.add(pin);
+  const ledge = roundedBox(.734, .03, .098, .011, clay(PALETTE.mirrorFrame));
+  ledge.position.set(0, -.465, .011);
+  ledge.castShadow = true;
+  group.add(ledge);
 
   return group;
 }

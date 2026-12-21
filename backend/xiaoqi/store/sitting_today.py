@@ -24,7 +24,7 @@ SITTING_STATES = ("upright", "slouch", "desk_hunch")
 
 
 def _today() -> str:
-    return time.strftime("%Y-%m-%d")
+    return time.strftime("%Y-%m-%d", time.gmtime(time.time() + 8 * 3600))
 
 
 class SittingToday:

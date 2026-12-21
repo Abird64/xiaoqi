@@ -92,8 +92,14 @@ test('连接断了：保留最后一次数值，但标成中断', () => {
   assert.equal(v.tone, 'warn');
 });
 
-test('连接断了且从来没有数据 → 提示未连接数据源', () => {
+test('连接断了且从来没有数据 → 提示尚未连接', () => {
   const v = describePhone(null, { now: 1, connected: false });
   assert.equal(v.state, 'none');
-  assert.equal(v.note, '未连接数据源');
+  assert.equal(v.note, '尚未连接');
+});
+
+test('东八区零点后不显示昨天的步数',()=>{
+  const now=Date.parse('2026-12-17T00:00:00+08:00');
+  assert.equal(describePhone({steps:4800,updated_ts:now-1},{now}).state,'none');
+  assert.equal(describePhone({steps:0,updated_ts:now},{now}).value,'0');
 });

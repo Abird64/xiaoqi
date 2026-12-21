@@ -107,8 +107,8 @@ function addContactShadows(get) {
   const material = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false });
   const plane = new THREE.PlaneGeometry();
   for (const [name, width, depth, base] of [
-    [NAME.monitor, 0.49, 0.35, 0], [NAME.keyboard, 0.69, 0.24, -0.01],
-    [NAME.mouse, 0.11, 0.16, -0.018], [NAME.clock, 0.27, 0.17, 0],
+    [NAME.monitor, 0.49, 0.35, 0], [NAME.keyboard, 0.53, 0.21, -0.009],
+    [NAME.mouse, 0.11, 0.16, -0.017], [NAME.clock, 0.27, 0.17, 0],
     [NAME.plant, 0.18, 0.18, 0], [NAME.mug, 0.19, 0.19, 0],
   ]) {
     const shadow = new THREE.Mesh(plane, material);
@@ -130,22 +130,6 @@ export function styleStudy(room) {
   }
   const top = get('desk-top-long');
   top.material = clay(0xffffff, { map: oak(), roughness: 0.69 });
-  get('chair-seat').material.color.setHex(0xeadac6);
-  // 支架与屏幕交叠少许，避免侧视时露出缝隙。
-  const stem = get('monitor-stem');
-  stem.scale.y = 1.15;
-  stem.position.y += 0.012;
-  const monitor = get('monitor-body');
-  monitor.material = clay(0xeee1cc);
-  const leafShape = new THREE.SphereGeometry(1, 24, 16);
-  for (const side of [-1, 1]) {
-    const leaf = new THREE.Mesh(leafShape, clay(side < 0 ? 0x698575 : 0x96a477));
-    leaf.scale.set(0.016, 0.034, 0.003);
-    leaf.rotation.z = -side * 0.72;
-    leaf.position.set(side * 0.022, side * 0.006, -0.016);
-    monitor.add(leaf);
-  }
-
   const fill = new THREE.DirectionalLight(0xffebdc, 0.65);
   fill.position.set(2, 0.6, 3);
   fill.name = 'study-bounce';

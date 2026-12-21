@@ -18,7 +18,7 @@ class FakeHub:
     def __init__(self):
         self.events = []
 
-    def publish_threadsafe(self, ev):
+    def publish_threadsafe(self, ev, *, persisted=False):
         self.events.append(ev)
 
 
@@ -36,7 +36,7 @@ def _run(coro):
 def test_dedup_same_device_within_window():
     ing, _ = _ingest()
     r1 = ing.accept(1000, None, None, "dev-a", "1.2.3.4")
-    r2 = ing.accept(1001, None, None, "dev-a", "1.2.3.4")
+    r2 = ing.accept(1000, None, None, "dev-a", "1.2.3.4")
     assert r1 == {"ok": True, "deduped": False}
     assert r2 == {"ok": True, "deduped": True}
     assert ing.steps == 1000            # 重复上报被丢弃，不覆盖
@@ -49,22 +49,12 @@ def test_different_devices_not_deduped():
     assert ing.steps == 1200
 
 
-def test_steps_never_go_backward_within_day():
-    # 只前进不回退：步数变小 = 跨零点/系统重置 → 开新记录（语义见代码注释）
-    ing, _ = _ingest()
-    ing.accept(5000, None, None, "dev-a", "1")
-    ing.accept(800, None, None, "dev-a", "1")   # 同秒内会先被幂等拦住，
-    ing.steps = 800                              # 这里直接验证回退语义本身
-    ing.accept(300, None, None, "dev-x", "9")    # 新设备绕开幂等
-    assert ing.steps == 300
-
-
-def test_steps_forward_only_accumulates():
-    ing, _ = _ingest()
-    ing.accept(800, None, None, "dev-a", "1")
-    # 绕开幂等窗口：直接用新设备验证前进取 max
-    ing.accept(1200, None, None, "dev-b", "2")
-    assert ing.steps == 1200
+def test_changed_steps_in_window_are_new_samples():
+    ing, hub = _ingest()
+    for value in (800, 1200, 300):
+        assert not ing.accept(value, None, None, "dev-a", "1")["deduped"]
+        assert ing.steps == value
+    assert len(hub.events) == 3
 
 
 def test_stale_flag():
@@ -80,7 +70,7 @@ def test_stale_flag():
 
 def test_accept_publishes_state_event():
     ing, hub = _ingest()
-    ing.accept(42, 1789526000123, "shortcuts", "d", "1")
+    ing.accept(42, None, "shortcuts", "d", "1")
     assert hub.events and hub.events[0]["type"] == "state"
     assert hub.events[0]["phone"]["steps"] == 42
 
@@ -123,7 +113,7 @@ def test_http_field_validation(client):
 def test_http_dedup_by_client_ip(client):
     c, ingest = client
     _post(c, steps=10)
-    r = _post(c, steps=11)          # 同一 client ip → 幂等丢弃
+    r = _post(c, steps=10)          # 同一 client ip → 幂等丢弃
     assert r.json()["deduped"] is True
     assert ingest.steps == 10
 
@@ -137,3 +127,47 @@ def test_http_happy_path_updates_snapshot(client):
     assert snap["steps"] == 321
     assert snap["updated_ts"] == ts
     assert snap["stale"] is False
+
+
+def test_storage_failure_can_retry_without_false_success(tmp_path):
+    from xiaoqi.main import create_app
+
+    cfg = Config(db_path=tmp_path / "retry.db", token="tok-123")
+    app = create_app(cfg, sim=True)
+    with TestClient(app) as c:
+        conn = app.state.store._conn
+        conn.execute("""CREATE TRIGGER reject_steps BEFORE INSERT ON steps
+                        BEGIN SELECT RAISE(ABORT, 'write failed'); END""")
+        assert _post(c, steps=234).status_code == 503
+        assert c.get("/api/state").json()["phone"]["steps"] is None
+        assert conn.execute("SELECT COUNT(*) FROM events WHERE kind='state' AND payload LIKE '%phone%'").fetchone()[0] == 0
+        conn.execute("DROP TRIGGER reject_steps")
+        assert _post(c, steps=234).json() == {"ok": True, "deduped": False}
+        assert c.get("/api/state").json()["phone"]["steps"] == 234
+
+
+def test_timestamped_retry_after_other_report():
+    from xiaoqi.hub import now_ms
+
+    ing, hub = _ingest()
+    now = now_ms()
+    ing.accept(9000, now - 86_400_000, None, "a", "1")
+    ing.accept(100, now, None, "a", "1")
+    assert ing.accept(9000, now - 86_400_000, None, "a", "1")["deduped"]
+    assert hub.events[0] == {"type": "state", "phone_history_changed": True}
+    assert hub.events[1]["phone"]["steps"] == 100
+    assert len(hub.events) == 2
+
+
+def test_no_timestamp_same_count_survives_midnight(monkeypatch):
+    from xiaoqi.ingest import phone
+
+    midnight = 20_000 * 86_400_000 - 28_800_000
+    clock = midnight - 1
+    monkeypatch.setattr(phone, "now_ms", lambda: clock)
+    ing, _ = _ingest()
+    ing.accept(0, None, None, "a", "1")
+    clock = midnight
+    assert ing.snapshot() == {"steps": None, "updated_ts": None, "stale": True}
+    assert not ing.accept(0, None, None, "a", "1")["deduped"]
+    assert ing.snapshot()["steps"] == 0
