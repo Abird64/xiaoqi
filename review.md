@@ -1,7 +1,7 @@
 # review.md — 小栖（xiaoqi）审查判据
 
 > 给**独立审核 Agent**。跨仓通用纪律见 vault `01-Projects/AI任务系统/治理/模板/review模板.md`。
-> 本仓**无 AGENTS.md、无任何测试文件**（实测 `test_*.py` / `*_test.py` = 0，`frontend` 亦无测试）。所以"没有测试可跑"是本仓的常态，不是免检理由——见第三节。
+> 本仓**有 AGENTS.md**（工程规范与红线）。回归资产已建立：`backend/tests/`（pytest，122 项）与 `frontend/test/`（node:test，81 项）；改动前先跑对应套件，绿了再谈别的。
 
 ## 一、本仓形态（三路取证，互不冒充）
 
@@ -44,7 +44,7 @@ cd frontend && npm run build && npm run preview     # 构建 + 起预览
 ```
 
 **证据包**：后端端到端命令与输出 + 前端 3D 场景真截图（至少含一个状态切换前后各一张）+ console 零报错 + 涉及真机感知的实测记录或「未执行」声明。
-**建议（非阻塞）**：本仓零回归资产——任何改动都至少落一条可重跑断言（`backend/tests/` + `pytest`），否则下一轮无法证明上一轮没退化。
+**建议（非阻塞）**：回归资产虽已建立，缺口仍在——Windows 真机、Android 实机、摄像头真人识别三条链路无自动化覆盖，只能现场取证。任何改动都至少落一条可重跑断言（`backend/tests/` + `pytest`、`frontend/test/` + `npm test`），否则下一轮无法证明上一轮没退化。
 
 ## 四、不报
 

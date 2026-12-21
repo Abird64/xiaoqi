@@ -2,8 +2,8 @@
 Type=Application
 Version=1.0
 Name=小栖 · 健康陪伴
-Comment=一键启动：后端 FastAPI + 前端 Three.js（模拟模式）
-Exec=/home/abird/Projects/xiaoqi/启动小栖.sh
+Comment=一键启动：后端 FastAPI + 前端 Three.js（真机模式，按设置定时抽检坐姿）
+Exec=/home/abird/Projects/xiaoqi/启动小栖.sh real
 Path=/home/abird/Projects/xiaoqi
 Terminal=true
 Icon=applications-games
