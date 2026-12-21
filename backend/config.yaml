@@ -50,6 +50,9 @@ sitting:
   torso_lean_deg: 20.0       # 躯干前倾 ≥ 此值 → desk_hunch
   min_visible_kpts: 4        # 少于这么多关键点 → unknown（不硬判）
   margin_ratio: 0.03         # 头部关键点贴边（人出画）→ unknown
+  # 坐姿判定模型（2026-12-16 接入：67 维特征 MLP，5 种子集成，normal/abnormal）
+  posture_model: models/posture_model.pt   # 相对 backend/；149KB 随仓库一起提交
+  posture_threshold: 0.5     # normal 概率 >= 此值判 normal；可改配置调阈值
 
 storage:
   path: data/xiaoqi.db       # SQLite（相对 backend/）

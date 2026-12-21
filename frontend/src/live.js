@@ -155,7 +155,7 @@ export function createLive({
       case 'state':
         onState(msg);
         break;
-      // 坐姿抽检（XQ-012）：60s 一次、绝对阈值判定，**不是**实时状态。
+      // 坐姿抽检（XQ-012）：60s 一次，由分类模型输出 normal/abnormal（D-018），**不是**实时状态。
       // 后端刻意用独立类型推送，客户端也必须分开处理，不能喂给 onState。
       case 'sitting':
         onSitting(msg);

@@ -56,6 +56,18 @@ python -c "from xiaoqi.config import load_config; from xiaoqi.vision.pose_lw imp
 
 失败时 `last_error` 会明确写出缺哪一步（没装 torch / 仓库路径不对 / 权重缺失）。
 
+## 一之补：已入库的坐姿分类模型（2026-12-16）
+
+`posture_model.pt`（约 149 KB）是坐姿分类模型 `PostureMLP`（67 维特征 → 64 → 32 → 2）的
+5 种子集成 checkpoint，**随仓库一起提交**，clone 下来就有，不需要额外下载。
+
+- 特征提取：`backend/xiaoqi/rules/posture_features.py`（与训练时的 `posture_training/features.py` 逐字一致）
+- 推理封装：`backend/xiaoqi/rules/posture_classifier.py`
+- 配置：`sitting.posture_model`（默认 `models/posture_model.pt`）与 `sitting.posture_threshold`（默认 0.5）
+- 输入：Lightweight OpenPose 的 18 点；输出：`normal` / `abnormal`（异常包含驼背、歪头等）
+
+> 重新训练后请同步替换本文件，并确认 `feature_names` 未变（加载时会校验，不一致会拒绝加载）。
+
 ## 二、为什么不把权重放进 Git LFS
 
 LW 权重 88 MB、torch CPU 版约 200 MB，即使上了 LFS，clone 时的拉取时长和流量成本也不划算；
