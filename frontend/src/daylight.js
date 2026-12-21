@@ -101,6 +101,7 @@ export function createDaylight(scene, renderer) {
     amb: byName('light-ambient'),
     lampPoint: byName('light-lamp'),
     lampSpot: byName('light-spot'),
+    bounce: byName('study-bounce'),
     sky: byName('light-sky'),
     // lamp-glow 辉光 sprite 已随吊灯模型移除（2026-12-07）：byName 返回 null，
     // 下方 if (r.glow) 判空安全；glow 关键帧字段保留，以后有发光体可复用。
@@ -160,6 +161,15 @@ export function createDaylight(scene, renderer) {
       if (r.hemi && r.hemi.color) lerpC(a.hemiSky, b.hemiSky, r.hemi.color);
       if (r.lampPoint) r.lampPoint.intensity = LAMP_BASE.point * lerp(a.lamp, b.lamp);
       if (r.lampSpot) r.lampSpot.intensity = LAMP_BASE.spot * lerp(a.lamp, b.lamp);
+      if (r.bounce) {
+        // 夜间压低直射亮度，给背光侧保留冷调反光。
+        const daylight = Math.min(1, r.sky.intensity);
+        r.bounce.color.setHex(0xaabbff).lerp(r.fill.color, daylight);
+        r.bounce.intensity = 0.94 - daylight * 0.14;
+        r.sky.intensity *= 1.65;
+        r.lampPoint.intensity *= 0.54;
+        r.lampSpot.intensity *= 0.8;
+      }
       if (r.glow) r.glow.material.opacity = 0.78 * lerp(a.glow, b.glow);
       if (renderer) renderer.toneMappingExposure = lerp(a.expo, b.expo);
 

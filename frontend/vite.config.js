@@ -16,6 +16,7 @@ export default defineConfig({
     },
   },
   build: {
+    rollupOptions: { input: ['index.html', 'owl-preview.html'] },
     outDir: 'dist',
     emptyOutDir: true,
     // three 整包约 760KB（gzip 192KB），属正常体积。

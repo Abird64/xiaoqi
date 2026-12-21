@@ -23,16 +23,17 @@
  */
 import * as THREE from 'three';
 import './style.css';
+import { styleStudy } from './scene/atelier.js';
 import { NAME } from './scene/materials.js';
 import { createRoom } from './scene/room.js';
+import { createOwl } from './scene/owl.js';
 import { createPartner, PARTNER_STATES } from './scene/partner.js';
 import { createViewer, DEFAULT_CAM } from './viewer.js';
 import { createHud } from './hud.js';
 import { createCalendarFace } from './scene/calendarFace.js';
 import { createLive } from './live.js';
-import { setupStudio } from './studio.js';
 import { describePhone } from './steps.js';
-import { normalizeDrink } from './drink-day.js';
+import { normalizeDrink, remainingWater } from './drink-day.js';
 import { createInteract } from './interact.js';
 import { createDaylight } from './daylight.js';
 import { createScreenPanel } from './screen-panel.js';
@@ -73,16 +74,19 @@ const viewer = createViewer(canvas, {
 });
 
 // ---- 房间 ----
-const room = createRoom({ grid: params.get('grid') !== '0' });
+const study = params.has('art') ? params.get('art') === '1' : params.get('studio') !== '1';
+const room = createRoom({ grid: study ? params.get('grid') === '1' : params.get('grid') !== '0' });
+const animateCity = study ? styleStudy(room) : null;
+if (study) {
+  document.body.classList.add('study');
+}
 scene.add(room);
 
 // ---- 健康伙伴（XQ-004）----
-// 站在椅子左前方、面向房间内（≈ 相机方向），这样从默认机位看得到正脸：
-// 房间的椅子朝 -z（对着桌子），若让它坐进椅子，默认机位看到的会是后脑勺。
-// 身高 1.2 m：坐在桌上会挡住显示器，站在地上放 1.0 m 又太不起眼（默认机位下只有 6% 画面高）。
-// 位置按默认机位 (3.0, 1.8, 1.8) → (-2.2, 1.0, -1.6) 的视锥调过，见 frontend/README。
-const partner = createPartner({ height: 1.15 });
-// 应用 Studio 精调坐姿与位置
+// 工作角默认使用森林猫头鹰。保留旧模型用于对照与 Studio 编辑。
+const partner = study && params.get('character') !== 'monster'
+  ? createOwl({ reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches })
+  : createPartner({ height: 1.15, study });
 partner.group.position.set(-2.024, 0.25, -1.45);
 partner.group.rotation.set(0, 1.571, 0);
 room.add(partner.group);
@@ -95,10 +99,11 @@ const calendarGroup = room.getObjectByName(NAME.calendar);
 if (calendarGroup) calendarGroup.add(calendarFace.mesh);
 
 // ---- 盆栽步数养成（界面原型场景 8：步数的拟物载体，FR-13） ----
-// 离散 4 阶段（种子/发芽/小苗/开花），成长值 = 近 7 天每日末步数之和 + 今日实时值。
-// 历史走 GET /api/history（UTC+8 墙钟分日）；拉不到时停在种子，不假装开花。
+// 离散 4 阶段（种子/发芽/小苗/开花），成长值 = 含今日的七个自然日每日最新步数之和。
+// 历史走 GET /api/history（UTC+8 墙钟分日）；没有步数时保留装饰叶片。
 const plantGrowth = createPlantGrowth(room.getObjectByName(NAME.plant), {
   onStageChange(label, total) {
+    partner.celebrate?.();
     hud.showToast(`盆栽成长 → ${label}（近 7 天累计 ${total.toLocaleString()} 步）`);
     setTimeout(() => pulse('plant'), 300);
   },
@@ -123,10 +128,13 @@ partner.setState(initialState);
 // 演示用：数字键 1–6 直接切伙伴状态（1 坐直 2 驼背 3 伏案 4 离开 5 喝水 6 检测中）。
 // 只改姿态与状态卡，不碰镜头；HUD 工具条是业务入口，这里是录屏/答辩的快捷方式。
 window.addEventListener('keydown', (e) => {
-  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
   const idx = Number(e.key) - 1;
   if (!Number.isInteger(idx) || idx < 0 || idx >= PARTNER_STATES.length) return;
   const next = PARTNER_STATES[idx];
+  clearTimeout(sipTimer);
+  sipTimer = null;
+  lastPoseState = next;
   partner.setState(next);
   hud.setState(next);
 });
@@ -152,20 +160,24 @@ function connectedForDisplay() {
 }
 
 /** phone 快照 → 三态文案；同一次刷新里 HUD 卡片与挂历卡面用同一份判定 */
-function renderPhone() {
+function renderPhone(notify=false) {
   const view = describePhone(phone, { now: Date.now(), connected: connectedForDisplay() });
   hud.setSteps(view);
   calendarFace.update(view);
-  plantGrowth.updateFromSteps(view.steps); // 盆栽只绑步数（一物一职责）
+  plantGrowth.updateFromSteps(view.steps, view.updatedTs, notify); // 盆栽只绑步数（一物一职责）
   return view;
 }
 
 /** 最近一次服务端姿态：伙伴「举杯」动画结束后回到真状态（不写死坐直） */
-let lastPoseState = 'upright';
+let lastPoseState = initialState;
+let sipTimer = null;
 function applyPose(pose) {
   if (pose && typeof pose === 'object' && pose.state) {
     lastPoseState = pose.state;
-    hud.setState(pose.state);
+    if (sipTimer === null) {
+      partner.setState(pose.state);
+      hud.setState(pose.state);
+    }
   }
 }
 
@@ -186,7 +198,7 @@ function applyState(msg) {
   if (msg.phone) phone = msg.phone; // 增量帧只带变化字段
   if (msg.drink) drink = msg.drink; // 增 2：POST 后服务端广播的当日次数
   applyPose(msg.pose);
-  renderPhone();
+  renderPhone(Boolean(msg.phone));
   renderCalendarDrink();
 }
 
@@ -194,13 +206,17 @@ const REMINDER_TEXT = { water: '该喝水了', standup: '该起身活动一下',
 
 /** 闹钟「到点作响/跳起」（原型场景 3）：摇铃 1.8s 衰减，渲染循环里驱动 */
 let clockShakeUntil = 0;
+let lastReminder = null;
 function ringClock() {
   clockShakeUntil = performance.now() + 1800;
 }
 
 function handleReminder(msg) {
   const kind = msg.kind;
-  hud.showToast(msg.text || REMINDER_TEXT[kind] || '伙伴有提醒');
+  const combined = kind === 'standup' && performance.now() < clockShakeUntil && lastReminder === 'water';
+  hud.showToast(combined ? '该喝水了，也起来活动一下吧' : msg.text || REMINDER_TEXT[kind] || '伙伴有提醒');
+  lastReminder = kind;
+  partner.remind?.(kind);
   // 物件化提醒（原型：喝水提醒=伙伴指向水杯、闹钟作响；均不弹窗 BR-07）
   if (kind === 'water') {
     setTimeout(() => pulse('mug'), 300); // 水杯高亮：去看它
@@ -245,7 +261,7 @@ function resolveWsUrl() {
 
 renderPhone(); // 首帧先按「无数据」渲染，WS 连上之前卡片也不空着
 // 相对时间与 15 分钟 stale 判定会随时间漂移，光等 WS 帧不会自己更新
-setInterval(renderPhone, 10_000);
+setInterval(() => { renderPhone(); renderCalendarDrink(); }, 10_000);
 
 const live = liveEnabled
   ? createLive({
@@ -307,27 +323,22 @@ const VIEWS = {
   mirror:   { pos: [-1.26, 1.42, -0.36], tgt: [-2.9, 1.42, -0.36] },
   // calendar：板心 (-2.97,1.92,-1.693)（此前 tgt z=-1.85 偏了 0.16）
   calendar: { pos: [-1.95, 1.95, -1.69], tgt: [-2.9, 1.92, -1.69] },
-  camera:   { pos: [-0.4, 1.55, -1.45], tgt: [-1.30, 1.32, -1.45] }, // 小相机（显示器顶）
 };
 const VIEW_CYCLE = ['default', 'desk', 'chair']; // 「视角方式」循环序
 let viewIdx = 0;
 
-/** 工具 → 机位 / toast 文案（语义对齐界面原型第二节物件×功能表） */
-const TOOL_MAP = {
-  pc:       { view: 'monitor',  toast: '演示占位 · 电脑屏 = 设置/配对/导入/隐私容器（内容 XQ-006 填）' },
-  config:   { view: 'monitor',  toast: '演示占位 · 提醒阈值/静默时段在电脑屏「设置」窗' },
-  import:   { view: 'monitor',  toast: '演示占位 · 手动导入健康数据在电脑屏「导入」窗' },
-  monitor:  { view: 'monitor',  toast: '演示占位 · 显示器 = 前台应用时长可视化位（XQ-006）' },
-  mirror:   { view: 'mirror',   toast: '演示占位 · 镜子 = 坐姿校准入口（UC-01/07）' },
-  // （pulse 删后 target 已是死字段：全表不再带 target）
-  // 日历的 toast 不再写死：点它时读当前步数快照（见 calendarToast）
-  calendar: { view: 'calendar', toast: null },
-  mug:      { view: 'mug',      card: 'drink', toast: '水杯 · 数据卡看今日喝水，「记一杯」才记录' },
-  camera:   { view: 'camera',   toast: '演示占位 · 小相机 = 隐私状态快捷入口（UC-10）' },
-};
+const COMPUTER_TABS = { pc: 'overview', config: 'settings', import: 'import' };
 
 // 直达机位：?view=calendar / desk / ... —— 截图取证与演示脚本用（工具条之外的第二个入口）
-const startView = params.get('view');
+if (study) {
+  VIEWS.chair = { pos: [-0.98, 1.31, -0.22], tgt: [-2.02, .97, -1.45] };
+  const portrait = innerWidth < innerHeight;
+  VIEWS.default = {
+    pos: portrait ? [-0.42, 1.55, 1.9] : [0.06, 1.65, 1.26],
+    tgt: [-1.65, 1.04, -1.44],
+  };
+}
+const startView = params.get('view') ?? (study && !['az', 'el', 'dist'].some(k => params.has(k)) ? 'default' : null);
 if (startView && VIEWS[startView]) {
   viewer.flyTo(VIEWS[startView].pos, VIEWS[startView].tgt, 1);
   relaxPolar(startView); // 特写机位俯角深于轨道上限，不同步放宽会被 update() 拍下来
@@ -350,14 +361,15 @@ function setPartnerFade(target) {
   if (target >= 1) {
     list.forEach((m) => {
       if (m.userData._wasTransparent !== undefined) m.transparent = m.userData._wasTransparent;
-      m.opacity = 1;
+      m.opacity = m.userData._baseOpacity ?? m.opacity;
       m.needsUpdate = true;
     });
   } else {
     list.forEach((m) => {
       if (m.userData._wasTransparent === undefined) m.userData._wasTransparent = m.transparent;
       m.transparent = true;
-      m.opacity = target;
+      m.userData._baseOpacity ??= m.opacity;
+      m.opacity = target * m.userData._baseOpacity;
       m.needsUpdate = true;
     });
   }
@@ -384,9 +396,8 @@ function pulse(name, ms = 1100) {
 function calendarToast() {
   const v = renderPhone();
   const head = v.state === 'none' ? '今日步数：无数据' : `今日 ${v.value} 步`;
-  // drink 初值 null（hello 不带 drink，只有 POST/WS state 帧后才赋值）——
-  // 12-15 pi 审核抓的冷启动 TypeError：可选链
-  const cups = drink?.count_today > 0 ? ` · 喝水 ${drink.count_today} 杯` : '';
+  const count = normalizeDrink(drink)?.count_today;
+  const cups = count > 0 ? ` · 喝水 ${count} 杯` : '';
   return `日历本 · ${head}${cups} · ${v.note}`;
 }
 
@@ -413,14 +424,21 @@ async function markDrank() {
     }).then((r) => r.json());
     if (resp.ok) {
       // 本地先乐观刷新（WS 回流也带同一份，双保险），伙伴举杯动画
-      drink = { count_today: resp.count_today, last_ts: Date.now() };
+      drink = { count_today: resp.count_today, last_ts: resp.deduped ? drink?.last_ts : Date.now() };
       renderCalendarDrink();
-      hud.setDrinkCard(normalizeDrink(drink)); // 数据卡若开着就地刷新
+      if (resp.deduped) {
+        hud.showToast(`刚才已记过一杯 · 今日 ${resp.count_today} 杯`);
+        return;
+      }
       partner.setState('drinking');
-      setTimeout(() => partner.setState(lastPoseState), 2600);
-      hud.showToast(resp.deduped
-        ? `刚才已记过一杯 · 今日 ${resp.count_today} 杯`
-        : `已记录 · 今日第 ${resp.count_today} 杯`);
+      hud.setState('drinking');
+      clearTimeout(sipTimer);
+      sipTimer = setTimeout(() => {
+        sipTimer = null;
+        partner.setState(lastPoseState);
+        hud.setState(lastPoseState);
+      }, 2600);
+      hud.showToast(`已记录 · 今日第 ${resp.count_today} 杯`);
     } else {
       hud.showToast(`喝水记录失败：${resp.error || '未知错误'}`);
     }
@@ -440,13 +458,14 @@ async function markDrank() {
 function renderCalendarDrink() {
   const d = normalizeDrink(drink);
   hud.setDrink(d);
+  hud.setDrinkCard(d);
   calendarFace.setDrink(d);
   updateMugWater(d);
 }
 
 /**
  * 杯中水位承载当日次数（原型场景 4「杯中水位表示今日喝了几杯」）：
- * 0 杯空杯、每杯 +1/4，4 杯满。drink 为 null（后端未连接/未实现）时
+ * 0 杯满水、每杯减少 1/4，4 杯及以上见底。drink 为 null（后端未连接/未实现）时
  * 保持建模初值，不假装空杯也不假装满杯（A-04：不造假数据）。
  * 水柱 local y ∈ [0.005, 0.063]（room.js buildMug，组内未缩放前）。
  */
@@ -454,15 +473,11 @@ function updateMugWater(d) {
   const water = scene.getObjectByName('mug-water');
   const surface = scene.getObjectByName('mug-surface');
   if (!water || !surface) return;
-  const n = d && Number(d.count_today);
-  if (!Number.isFinite(n)) return; // 未连接：藏水（空杯 = 不对今日杯数做任何主张）
-  // （跨零点归零由 normalizeDrink 统一处理，这里只信传进来的口径）
-  const full = n <= 0;
-  water.visible = surface.visible = !full;
-  if (full) return;
-  const f = Math.min(n / 4, 1);
+  const f = remainingWater(d);
+  water.visible = surface.visible = f !== null && f > 0;
+  if (!water.visible) return;
   water.scale.y = f;
-  water.position.y = 0.005 + (0.058 * f) / 2; // 底面钉在 0.005，液面随 f 升
+  water.position.y = 0.005 + (0.058 * f) / 2; // 底面钉在 0.005，液面随余量变化
   surface.position.y = 0.005 + 0.058 * f + 0.0002;
 }
 
@@ -487,6 +502,11 @@ function restorePolar() {
 }
 
 function handleTool(tool) {
+  hud.hideCard();
+  if (tool === 'camera') {
+    hud.showCard('privacy');
+    return;
+  }
   if (tool === 'stealth') {
     hud.setStealth(true);
     return;
@@ -496,17 +516,10 @@ function handleTool(tool) {
     // 统一走 goView：pi 终验抓的漏网——手改 currentView 绕过淡出管理，
     // monitor→「视角方式」回房间后残留一只 8% 半透明怪兽
     goView(VIEW_CYCLE[viewIdx]);
-    hud.showToast(`视角方式 → ${VIEW_CYCLE[viewIdx]}`);
+    hud.showToast(['房间全景', '桌面近景', '伙伴特写'][viewIdx]);
     return;
   }
-  const m = TOOL_MAP[tool];
-  if (!m) return;
-  goView(m.view); // 统一走 goView：relaxPolar / monitor 伙伴淡出 / currentView 一处管
-  if (m.card) {
-    hud.showCard(m.card);
-    if (m.card === 'drink') hud.setDrinkCard(normalizeDrink(drink));
-  }
-  hud.showToast(tool === 'calendar' ? calendarToast() : m.toast);
+  openObject(COMPUTER_TABS[tool] ? 'monitor' : tool, COMPUTER_TABS[tool]);
 }
 
 // ---- 自适应窗口 ----
@@ -556,10 +569,12 @@ function hideFacingWalls() {
 
 renderer.setAnimationLoop((timestamp) => {
   timer.update(timestamp);
-  const dt = Math.min(timer.getDelta(), 0.1); // 切标签页回来时 dt 会很大，钳一下防止姿态瞬间跳到位
+  const dt = THREE.MathUtils.clamp(timer.getDelta(), 0, 0.1); // 切标签页回来时 dt 会很大，钳一下防止姿态瞬间跳到位
   partner.update(dt);
   viewer.update();
+  partner.setDetail?.(viewer.camera.position.distanceTo(partner.group.position));
   daylight.apply(currentDayMinutes());
+  animateCity?.(timestamp / 1000);
   hideFacingWalls();
   if (clockGroup) {
     const remain = clockShakeUntil - performance.now();
@@ -577,29 +592,16 @@ if (import.meta.env.DEV) {
 }
 
 
-// ---- 挂载小栖 3D 资产与场景工作室 (Studio) ----
-// 开发者工具（多物件变换/导出 scene-layout.json），**默认隐藏**：
-// 界面原型原则二「入口 = 物件」，演示画面里不该挂着编辑面板。
-// ?studio=1 显式打开（调布局时用）。
-if (params.get('studio') === '1') {
-  setupStudio({
-    scene,
-    viewer,
-    partner,
-    room,
-    onSave: (config) => {
-      console.log('[Studio] 保存最新场景配置:', config);
-    }
-  });
-}
-
-
 // ============================================================
 // 物件点击交互（界面原型原则二「入口 = 物件」；导航 = 镜头推近/拉远）
 // ============================================================
 // 电脑屏浮窗（用户定稿：不再把内容投影贴到屏幕 mesh 上——点击后镜头见屏
 // 正面，内容用带电脑边框的浮窗承载；屏幕 mesh 本身只作 3D 里的「亮屏」）
-const screenPanel = createScreenPanel({ onClose: () => fadePartnerForMonitor(false) });
+const screenPanel = createScreenPanel({
+  onClose: () => fadePartnerForMonitor(false),
+  getAction: () => partner.getState(),
+  getPlantProgress: () => plantGrowth.progress,
+});
 
 /** 物件 → 动作：推近机位 + 浮卡/浮窗/提示（对齐界面原型 §二 物件×功能表）。
  *  点水杯只推近 + 出数据卡，「记一杯」是卡内显式动作——点击≠记录
@@ -609,7 +611,6 @@ const PICK_ACTIONS = {
   monitor: { view: 'monitor', panel: 'computer' },
   calendar: { view: 'calendar', toast: 'calendar' },
   mirror: { view: 'mirror', card: 'calibrate' },
-  'web-camera': { view: 'camera', card: 'privacy' },
   // （pulse 删后 target 已是死字段：全表不再带 target）
 };
 
@@ -658,31 +659,29 @@ async function handleCalibrate() {
   }
 }
 
+function openObject(name, tab) {
+  const action = PICK_ACTIONS[name];
+  if (!action) return pullBack();
+  hud.hideCard();
+  goView(action.view);
+  if (action.panel) screenPanel.open(tab);
+  if (action.card) {
+    hud.showCard(action.card);
+    if (action.card === 'calibrate') refreshCalibrateState();
+    if (action.card === 'drink') hud.setDrinkCard(normalizeDrink(drink));
+  }
+  if (action.toast === 'calendar') hud.showToast(calendarToast());
+}
+
 createInteract(canvas, {
   camera: viewer.camera,
   scene,
   onPick(name) {
-    const action = PICK_ACTIONS[name];
-    if (!action) {
-      pullBack();
-      return;
-    }
-    if (action.view) goView(action.view);
-    if (action.panel === 'computer') {
-      fadePartnerForMonitor(true); // 桌前正视位相机在伙伴头侧，特写期间淡出（pi 三验方案 A）
-      screenPanel.open();
-    } else if (action.card) {
-      hud.showCard(action.card);
-      if (action.card === 'calibrate') refreshCalibrateState();
-      if (action.card === 'drink') hud.setDrinkCard(normalizeDrink(drink));
-    }
-    // 日历 toast 不走 action.toast（那里是 null 占位）：按物件名直接念快照——
-    // 12-15 pi 审核：判 action.toast==='calendar' 恒 false，点日历不出 toast
-    if (name === 'calendar') hud.showToast(calendarToast());
-    else if (action.toast) hud.showToast(action.toast);
+    openObject(name);
   },
   onBlank() {
     if (currentView !== 'default') pullBack();
+    else hud.hideCard();
   },
 });
 
@@ -705,65 +704,19 @@ function currentDayMinutes() {
   return now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
 }
 
-// ============================================================
-// 后端 WebSocket 实时姿态驱动（XQ-004 闭环链路）
-// ============================================================
-const wsUrl = params.get('ws') || 'ws://127.0.0.1:8000/ws';
-let ws = null;
-let reconnectTimer = null;
-
-function connectWs() {
-  try {
-    ws = new WebSocket(wsUrl);
-
-    ws.onopen = () => {
-      console.log(`[xiaoqi:ws] 已连接后端姿态链路: ${wsUrl}`);
-    };
-
-    ws.onmessage = (event) => {
-      try {
-        const msg = JSON.parse(event.data);
-        // 兼容全量快照 (hello) 与实时事件 (state)
-        let poseState = null;
-        if (msg.type === 'state' && msg.pose?.state) {
-          poseState = msg.pose.state;
-        } else if (msg.type === 'hello' && msg.pose?.state) {
-          poseState = msg.pose.state;
-        } else if (msg.pose_state) {
-          poseState = msg.pose_state;
-        }
-
-        if (poseState) {
-          console.log(`[xiaoqi:ws] 收到姿态变更: ${poseState}`);
-          partner.setState(poseState);
-          hud.setState(poseState);
-        }
-      } catch (err) {
-        console.warn('[xiaoqi:ws] 解析消息失败:', err);
-      }
-    };
-
-    ws.onclose = () => {
-      // 断流兜底：角色保持当前姿态，不弹窗、不报错，静默尝试重连
-      scheduleReconnect();
-    };
-
-    ws.onerror = () => {
-      // 静默处理，避免打断界面
-    };
-  } catch (e) {
-    scheduleReconnect();
-  }
+// ---- 挂载小栖 3D 资产与场景工作室 (Studio) ----
+// 开发者工具（多物件变换/导出 scene-layout.json），**默认隐藏**：
+// 界面原型原则二「入口 = 物件」，演示画面里不该挂着编辑面板。
+// ?studio=1 显式打开（调布局时用）。
+if (params.get('studio') === '1') {
+  const { setupStudio } = await import('./studio.js');
+  setupStudio({
+    scene,
+    viewer,
+    partner,
+    room,
+    onSave: (config) => {
+      console.log('[Studio] 保存最新场景配置:', config);
+    }
+  });
 }
-
-function scheduleReconnect() {
-  if (reconnectTimer) return;
-  reconnectTimer = setTimeout(() => {
-    reconnectTimer = null;
-    connectWs();
-  }, 3000);
-}
-
-// 启动 WebSocket 监听。?live=0 是纯离线演示：不连 WS，姿态停在 ?state= 初值
-//（此前无条件连接，服务端推送会覆盖初值，README 承诺的离线模式失效）。
-if (liveEnabled) connectWs();

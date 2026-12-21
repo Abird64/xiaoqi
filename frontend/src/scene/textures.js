@@ -222,6 +222,7 @@ export function makeCityTexture({ phase = 'day' } = {}) {
   const H = 640; // 窗 6m×3m = 2:1（2026-12-07 窗铺满整面墙），213px/m 与旧版同密度
   const [canvas, ctx] = makeCanvas(W, H);
   const rand = mulberry32(20261013);
+  const windows = [[], [], []];
 
   // ── 天空：按 phase 的渐变色标（与 scene.background 的昼夜衔接由 daylight 负责）──
   const sky = ctx.createLinearGradient(0, 0, 0, H * 0.9);
@@ -254,7 +255,16 @@ export function makeCityTexture({ phase = 'day' } = {}) {
         const rows = Math.max(2, Math.floor(h / 18));
         for (let c = 0; c < cols; c++) {
           for (let r = 0; r < rows; r++) {
-            if (rand() > P.winRate) {
+            const chance = rand();
+            if (phase === 'night' && chance < 0.048) {
+              // 与 atelier 中柔化城市时扩大 4px 的取样位置对齐。
+              const u = (x + 8 + c * 16) / W;
+              const v = (top + 11 + r * 18) / H;
+              if (u > .01 && u < .99 && v < .91) {
+                windows[(c+r)%3].push((u-.5)*6*(W+8)/W, (.5-v)*3*(H+8)/H, 0);
+              }
+            }
+            if (chance > P.winRate) {
               ctx.fillStyle = `rgba(255,217,160,${P.winAlpha})`;
               ctx.fillRect(x + 6 + c * 16, top + 8 + r * 18, 4, 6);
             }
@@ -283,7 +293,9 @@ export function makeCityTexture({ phase = 'day' } = {}) {
   ctx.fillStyle = ground;
   ctx.fillRect(0, H * 0.92, W, H * 0.08);
 
-  return toTexture(canvas, { repeat: [1, 1] });
+  const texture = toTexture(canvas, { repeat: [1, 1] });
+  texture.userData.windows = windows;
+  return texture;
 }
 
 // ============================================================

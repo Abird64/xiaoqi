@@ -9,7 +9,7 @@
  * ── 美术规格（XQ-003 定档，来自 04-视觉参考/房间-建模基准.jpeg 反推）──
  *   风格：粘土风 —— 所有边缘倒圆角、亚光、无高光、无复杂 PBR 贴图
  *   材质：MeshStandardMaterial，roughness ≈ 0.9，metalness = 0
- *   唯一硬边 low-poly 是植物叶片（见 buildPlant）
+ *   书架绿植使用柔和的椭球叶片
  *
  * 坐标约定（沿用 XQ-008，不得改动）：
  *   1 单位 = 1 米；y 轴朝上；地面 y = 0
@@ -25,7 +25,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 export const PALETTE = {
   wall: 0xf0e7d6,       // 墙纸 暖米白带浅纹样
   floor: 0xd9ad72,      // 地板 浅橡木
-  wood: 0xc9915e,       // 桌面 / 矮柜 中橡木
+  wood: 0xc9915e,       // 桌面 中橡木
   chair: 0xd9d9dd,      // 椅子 灰白
   frameSilver: 0xb8bcc0, // 显示器边框 银灰
   screen: 0x3a3f44,     // 显示器屏 深灰
@@ -88,13 +88,11 @@ export const NAME = {
   window: 'window',
   windowFrame: 'window-frame',
   desk: 'desk',
-  deskCabinet: 'desk-cabinet',
   chair: 'chair',
   monitor: 'monitor',
   screen: 'screen',
   keyboard: 'keyboard',
   mouse: 'mouse',
-  webCamera: 'web-camera',
   mug: 'mug',
   clock: 'clock',
   plant: 'plant',

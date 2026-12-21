@@ -1,7 +1,7 @@
 /**
  * 小栖 3D 场景与资产工作室 (Studio)
  * 功能：
- *   1. 资产大纲树：小怪兽、书桌、椅子、显示器、键盘、鼠标、绿植、闹钟、水杯、矮柜、灯具等任意选中
+ *   1. 资产大纲树：小怪兽、书桌、椅子、显示器、键盘、鼠标、绿植、闹钟、水杯、灯具等任意选中
  *   2. 3D 可视化交互：W 平移 / E 旋转 / R 缩放，实时吸附与调整
  *   3. 角色骨骼动作实时预览与调姿（6大姿态 + 骨骼滑块）
  *   4. 一键导出 / 应用场景布局配置文件 scene-layout.json
@@ -153,11 +153,10 @@ export function setupStudio({ scene, viewer, partner, room, onSave }) {
     { key: 'partner', label: '👾 小怪兽 (角色)', find: () => partner?.group },
     { key: 'chair', label: '🪑 办公椅', names: ['chair'] },
     { key: 'desk', label: '🪵 办公桌', names: ['desk'] },
-    { key: 'deskCabinet', label: '🗄️ 桌面矮柜', names: ['desk-cabinet', 'deskCabinet'] },
     { key: 'monitor', label: '🖥️ 显示器', names: ['monitor'] },
     { key: 'keyboard', label: '⌨️ 键盘', names: ['keyboard'] },
     { key: 'mouse', label: '🖱️ 鼠标', names: ['mouse'] },
-    { key: 'plant', label: '🪴 绿植盆栽', names: ['plant'] },
+    { key: 'plant', label: '🪴 书架盆栽', names: ['plant'] },
     { key: 'clock', label: '⏰ 闹钟', names: ['clock'] },
     { key: 'mug', label: '☕ 水杯', names: ['mug'] },
     { key: 'lamp', label: '💡 吊灯', names: ['lamp'] },

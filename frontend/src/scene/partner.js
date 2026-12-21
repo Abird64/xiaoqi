@@ -1,3 +1,4 @@
+import { fitFace } from './partner-face.js';
 /**
  * 健康伙伴 —— 骨骼驱动粘土风小怪（XQ-004 · M3 状态驱动角色）
  *
@@ -109,7 +110,7 @@ const POSES = {
 
 export const PARTNER_STATES = Object.keys(POSES);
 
-export function createPartner({ height = 1.0, modelUrl = './assets/monster.glb' } = {}) {
+export function createPartner({ study = false, height = 1.0, modelUrl = './assets/monster.glb' } = {}) {
   const root = new THREE.Group();
   root.name = 'partner';
   root.scale.setScalar(height);
@@ -121,6 +122,8 @@ export function createPartner({ height = 1.0, modelUrl = './assets/monster.glb' 
   const restQuats = {};
   const restPositions = {};
   let isLoaded = false;
+  let animateFace;
+  const expressive = study && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   // 异步加载 GLB 模型
   const loader = new GLTFLoader();
@@ -137,6 +140,18 @@ export function createPartner({ height = 1.0, modelUrl = './assets/monster.glb' 
           child.frustumCulled = false;
           if (child.material) {
             child.material.roughness = Math.max(child.material.roughness || 0.6, 0.55);
+            const mat = child.material;
+            if (study && mat.name === 'MAT_Body') {
+              mat.color.setHex(0x416fa2);
+              mat.emissive.setHex(0x102039);
+              mat.roughness = 0.94;
+              mat.metalness = 0;
+            } else if (study && mat.name === 'MAT_Iris') {
+              mat.color.setHex(0x182437);
+              mat.roughness = 0.28;
+            } else if (study && mat.name === 'MAT_Glint') {
+              mat.emissive.setHex(0xfff7dc);
+            }
             child.material.needsUpdate = true;
           }
         }
@@ -155,6 +170,7 @@ export function createPartner({ height = 1.0, modelUrl = './assets/monster.glb' 
         }
       });
 
+      if (study) animateFace = fitFace(model, bones.Head);
       offsetContainer.add(model);
       isLoaded = true;
     },
@@ -171,13 +187,23 @@ export function createPartner({ height = 1.0, modelUrl = './assets/monster.glb' 
   const target = { ...POSES.upright };
   let stateName = 'upright';
   let elapsed = 0;
+  let glance = 0;
+  let stretch = 0;
+  let tired = 0;
 
   const POSE_KEYS = Object.keys(POSES.upright);
 
+  // 近景下限制脊柱累积前倾，避免头部穿入显示器。
+  const hunch = { ...POSES.desk_hunch, hipsPitch: 0.1, spinePitch: 0.17,
+    chestPitch: 0.13, headPitch: 0.18, headYaw: -0.2, armReachL: 1, armReachR: 1 };
+
+  const slouch = { ...POSES.slouch, hipsPitch: -.16, chestPitch: .12, headYaw: -.25, headRoll: .12 };
+  const poses = study ? { ...POSES, slouch, desk_hunch: hunch } : POSES;
   function setState(next) {
     if (!POSES[next]) return false;
     stateName = next;
-    for (const k of POSE_KEYS) target[k] = POSES[next][k] ?? 0;
+    const pose = poses[next];
+    for (const k of POSE_KEYS) target[k] = pose[k] ?? 0;
     return true;
   }
 
@@ -225,6 +251,18 @@ export function createPartner({ height = 1.0, modelUrl = './assets/monster.glb' 
     offsetContainer.rotation.y = current.awayRotationY;
 
     if (isLoaded) {
+      // 每次舒展约四秒。动作权重独立于协议状态，切换时渐退。
+      const rest = (elapsed + 46) % 53;
+      const relaxing = expressive && stateName === 'upright' && rest < 4;
+      stretch += ((relaxing ? Math.sin(Math.PI * rest / 4) ** 2 : 0) - stretch) * k;
+      const blinkTime = elapsed % 9.7;
+      const distance = Math.min(Math.abs(blinkTime - 3.7), Math.abs(blinkTime - 9.1));
+      const blink = 1 - THREE.MathUtils.smoothstep(distance, .025, .135);
+      const closed = Math.max(blink, THREE.MathUtils.smoothstep(stretch, .56, .9));
+      const reminder = stateName === "desk_hunch" || stateName === "slouch";
+      tired += ((reminder ? 1 : 0) - tired) * k;
+      animateFace?.(expressive ? closed : 0, stretch, tired);
+
       // 1. 骨盆（Hips）
       const hips = getBone('Hips');
       const hipsRestPos = restPositions['Hips'];
@@ -235,24 +273,30 @@ export function createPartner({ height = 1.0, modelUrl = './assets/monster.glb' 
 
       // 2. 脊椎与胸腔
       applyDeltaEuler('Spine', current.spinePitch + breath * 0.25, 0, 0);
-      applyDeltaEuler('Chest', current.chestPitch + breath * 0.25, 0, 0);
+      applyDeltaEuler('Chest', current.chestPitch - stretch * .13 + breath * 0.25, 0, 0);
 
       // 3. 头部：姿态目标 + 待机小动作（两个慢波叠加出「偶尔歪头打量」的
       //    节律，周期错开避免机械感；幅度 3–5°，不抢状态本身的戏）
       const idleHeadYaw = Math.sin(elapsed * 0.45) * 0.05 + Math.sin(elapsed * 0.17) * 0.03;
       const idleHeadRoll = Math.sin(elapsed * 0.3 + 1.2) * 0.025;
-      applyDeltaEuler('Head', current.headPitch, current.headYaw + idleHeadYaw, current.headRoll + idleHeadRoll);
+      // 端坐时偶尔侧头，姿态切换时平滑收回。
+      const phase = elapsed % 17;
+      const look = expressive && stateName === 'upright' && phase < 3
+        ? Math.sin(Math.PI * phase / 3) ** 2 : 0;
+      glance += (look - glance) * k;
+      applyDeltaEuler('Head', current.headPitch - stretch * .23 - glance * 0.08,
+        current.headYaw + idleHeadYaw - glance * 0.52, current.headRoll + idleHeadRoll + glance * 0.09);
 
       // 4. 手臂：向前平伸搭在桌面上；端坐/伏案时小手在键盘上高频轻敲
       //    （幅度 ±2° 级别，肉眼是「在忙」而不是「抽搐」；左右手相位错开）
       const typingL = Math.sin(elapsed * 13) * 0.035 * (0.6 + 0.4 * Math.sin(elapsed * 3.1));
       const typingR = Math.sin(elapsed * 13 + 2.1) * 0.035 * (0.6 + 0.4 * Math.sin(elapsed * 3.1 + 1.3));
       const busy = stateName === 'upright' || stateName === 'desk_hunch' ? 1 : 0;
-      rotateBoneAxis('UpperArm.L', -1, 0, -0.6, current.armReachL);
-      rotateBoneAxis('LowerArm.L', -1, 0, 0, current.forearmBendL + typingL * busy);
+      rotateBoneAxis('UpperArm.L', -1, 0, -0.6 + stretch * .28, current.armReachL + stretch * .91);
+      rotateBoneAxis('LowerArm.L', -1, 0, 0, current.forearmBendL + typingL * busy * (1 - stretch));
 
-      rotateBoneAxis('UpperArm.R', -1, 0, 0.6, current.armReachR);
-      rotateBoneAxis('LowerArm.R', -1, 0, 0, current.forearmBendR + typingR * busy);
+      rotateBoneAxis('UpperArm.R', -1, 0, 0.6 - stretch * .28, current.armReachR + stretch * .91);
+      rotateBoneAxis('LowerArm.R', -1, 0, 0, current.forearmBendR + typingR * busy * (1 - stretch));
 
       // 5. 腿部坐姿（大腿前抬 -78°，小腿下折 +85°，脚掌平踩 -14°）
       rotateBoneAxis('Thigh.L', 1, 0, 0, current.thighAngle);

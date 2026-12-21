@@ -15,10 +15,8 @@ from typing import Any
 
 from ..hub import Hub, now_ms
 
-# UTC+8 墙钟日切：本地时间已是 +8（部署机在中国），直接 strftime；
-# 若未来跨时区部署，这里改成 datetime.timezone(timedelta(hours=8)) 显式换算。
 def _today() -> str:
-    return time.strftime("%Y-%m-%d")
+    return time.strftime("%Y-%m-%d", time.gmtime(time.time() + 8 * 3600))
 
 
 class DrinkIngest:
@@ -43,6 +41,14 @@ class DrinkIngest:
         self._day: str = _today()
         self.count_today: int = 0
         self.last_ts: int | None = None
+
+        self._store = None
+
+    def attach_store(self, store) -> None:
+        with self._lock:
+            self._store = store
+            self._day = _today()
+            self.count_today, self.last_ts = store.drink_snapshot(self._day)
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
@@ -73,12 +79,15 @@ class DrinkIngest:
                         pass
                 return {"ok": True, "deduped": True,
                         "count_today": self.count_today}
+            # 事务成功后再更新内存及幂等窗口，写入失败允许立即重试。
+            stamp = ts or now_ms()
+            self.count_today = (self._store.record_drink(self._day, stamp)
+                                if self._store else self.count_today + 1)
+            self.last_ts = stamp
             self._last_by_device[key] = now_mono
             if len(self._last_by_device) > self.MAX_DEVICES:
                 self._last_by_device.popitem(last=False)   # 淘汰最久未用
 
-            self.count_today += 1
-            self.last_ts = ts or now_ms()
             snap = dict(count_today=self.count_today, last_ts=self.last_ts)
 
         self.hub.publish_threadsafe({"type": "state", "drink": snap})

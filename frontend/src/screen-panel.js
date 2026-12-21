@@ -11,21 +11,16 @@
  *   概览  GET /api/state + /api/sitting/latest —— 今日读数；协议未定义的
  *         指标（喝水次数 / 久坐时长）显示「—」，**不得补 0**（A-04）
  *   配对  GET /api/token —— 令牌 + 上报端点 + phone.html 手填页链接
- *   导入  选文件 → 解析 JSON/XML 步数 → POST /api/ingest/health（UC-09 兜底）
+ *   导入  选文件 → 解析 JSON/XML 步数 → POST /api/ingest/health
  *   隐私  静态口径说明 + GET /api/history 本地数据明细（最近 20 条）
- * 「设置」标签暂缺：后端无读写配置端点，等协议增补后再做（不造假开关）。
+ * 设置  GET /api/settings 与字段级更新。
  */
 
-const TABS = ['overview', 'settings', 'pairing', 'import', 'privacy'];
-const TAB_LABEL = { overview: '概览', settings: '设置', pairing: '配对', import: '导入', privacy: '隐私' };
+import { actions, describeCheck } from './partner-status.js';
+import { describePhone } from './steps.js';
 
-/** 协议 §4.1 pose_state 枚举的中文展示（协议冻结，6 值稳定；未知值按原文显示）
- *  2026-12-16 起抽检通道 sitting 的 state 为模型输出 normal / abnormal，一并补上 */
-const POSE_LABEL = {
-  upright: '坐直', slouch: '驼背', desk_hunch: '伏案',
-  away: '离开', drinking: '喝水', unknown: '检测中',
-  normal: '正常', abnormal: '异常',
-};
+const TABS = ['overview', 'week', 'settings', 'pairing', 'import', 'privacy'];
+const TAB_LABEL = { overview: '概览', week: '近七天', settings: '设置', pairing: '配对', import: '导入', privacy: '隐私' };
 
 function esc(s) {
   return String(s).replace(/[&<>"']/g, (ch) => ({
@@ -33,7 +28,7 @@ function esc(s) {
   }[ch]));
 }
 
-export function createScreenPanel({ onClose } = {}) {
+export function createScreenPanel({ onClose, getAction, getPlantProgress } = {}) {
   const root = document.createElement('div');
   root.className = 'screen-panel';
   root.hidden = true;
@@ -41,10 +36,10 @@ export function createScreenPanel({ onClose } = {}) {
     <div class="screen-window">
       <header class="screen-titlebar">
         <span class="screen-title">小栖 · 电脑屏</span>
-        <nav class="screen-tabs">
+        <nav class="screen-tabs" aria-label="电脑功能">
           ${TABS.map((t) => `<button type="button" data-tab="${t}">${TAB_LABEL[t]}</button>`).join('')}
         </nav>
-        <button type="button" class="screen-close" title="关闭（Esc 或点空白也可）">✕</button>
+        <button type="button" class="screen-close" aria-label="关闭电脑屏" title="关闭（Esc 或点空白也可）">✕</button>
       </header>
       <div class="screen-body" data-body></div>
     </div>
@@ -56,7 +51,7 @@ export function createScreenPanel({ onClose } = {}) {
   const tabEls = [...root.querySelectorAll('[data-tab]')];
 
   let open_ = false;
-  let currentTab = 'overview';
+  let revision = 0;
   let tokenCache = null;
 
   // ---- 数据获取（协议 v0.1 真链路）----
@@ -69,44 +64,51 @@ export function createScreenPanel({ onClose } = {}) {
   }
 
   async function renderOverview() {
+    const request = revision;
     bodyEl.innerHTML = '<p class="sp-loading">读取中…</p>';
     const [state, sitting] = await Promise.all([
       fetch('/api/state').then((r) => r.json()).catch(() => null),
       fetch('/api/sitting/latest').then((r) => r.json()).catch(() => null),
     ]);
+    if (request !== revision) return;
     const phone = state?.phone ?? null;
-    const pose = state?.pose?.state ?? null;
+    const action = actions[getAction?.()];
     const calibrated = state?.capabilities_ready?.calibrated;
-    const steps = phone && Number.isFinite(Number(phone.steps)) ? Number(phone.steps).toLocaleString() : '';
-    const synced = phone?.ts ? new Date(phone.ts).toTimeString().slice(0, 8) : '';
-    const phoneStale = phone?.stale === true;
+    const stepView = describePhone(phone);
+    const plant = getPlantProgress?.();
+    const growthNote = !plant ? '同步步数后开始养成' : plant.remaining
+      ? `再走 ${plant.remaining.toLocaleString()} 步可${plant.next === '小苗' ? '长成小苗' : plant.next}`
+      : '已开花';
     const sit = sitting?.result;
     // 喝水（协议 v0.2 增 2）：drink.count_today 缺失 = 后端未实现 → 显「—」不补 0（A-04）
-    const cups = state?.drink && Number.isFinite(Number(state.drink.count_today))
+    const cups = state?.drink?.count_today != null && Number.isFinite(Number(state.drink.count_today))
       ? Number(state.drink.count_today) : null;
     // 坐姿当日统计（协议 v0.2 增 3）：sitting_today 缺失 = 后端未实现 → 显「—」不补 0。
     // 前端只做格式化，不做口径换算——久坐时长由后端直出 total_sitting_sec
     // （12-15 pi 审核第 15 条：review.md 展示层二次加工红线）
     const st = state?.sitting_today;
-    const sittingTotal = st && Number.isFinite(Number(st.total_sitting_sec))
+    const sittingTotal = st?.total_sitting_sec != null && Number.isFinite(Number(st.total_sitting_sec))
       ? Number(st.total_sitting_sec) : null;
     const sittingText = sittingTotal === null ? null
       : sittingTotal >= 3600 ? `${Math.floor(sittingTotal / 3600)}小时${Math.round((sittingTotal % 3600) / 60)}分`
       : `${Math.round(sittingTotal / 60)}分钟`;
     const sinceHms = st?.since_ts ? new Date(st.since_ts).toTimeString().slice(0, 5) : null;
     const rows = [
-      ['今日步数', steps ? `${esc(steps)} 步` : '无数据', steps ? (phoneStale ? '已断流（超 15 分钟未上报）' : `手机同步 ${esc(synced)}`) : '等待手机同步'],
-      ['伙伴状态', pose ? (POSE_LABEL[pose] || esc(pose)) : '—', '由服务端状态机驱动'],
+      ['今日步数', stepView.value ? `${stepView.value} 步` : '无数据', esc(stepView.note)],
+      ['书架盆栽', plant ? plant.label : '—',
+        plant ? `近 7 天 ${plant.total.toLocaleString()} 步 · ${growthNote}` : growthNote],
+      ['小栖的动作', action?.text ?? '—', '打开概览时的角色动画'],
       ['坐姿校准', calibrated === true ? '已校准' : calibrated === false ? '未校准' : '—', '点墙上镜子可重新校准'],
-      ['最近坐姿抽检', sit?.state ? (POSE_LABEL[sit.state] || esc(String(sit.state))) : '等待首检', '60 秒一轮 · 独立通道'],
-      ['喝水次数', cups !== null ? `${cups} 杯` : '—', cups !== null ? '点桌上的水杯记录（UC-03）' : '计数接口待协议增补'],
+      ['最近坐姿抽检', sitting ? describeCheck(sit).text : '暂时无法读取',
+        sit?.ts ? new Date(sit.ts).toTimeString().slice(0,8) : esc(sitting?.last_error || '等待抽检数据')],
+      ['喝水次数', cups !== null ? `${cups} 杯` : '—', cups !== null ? '点桌上的水杯记录' : '暂无饮水记录'],
       ['久坐时长', sittingText !== null ? esc(sittingText) : '—',
         sittingText !== null
           ? `起身 ${esc(String(Number(st.standup_count) || 0))} 次${sinceHms ? ` · 自 ${esc(sinceHms)} 统计` : ''}`
-          : '统计接口待协议增补'],
+          : '暂无久坐记录'],
     ];
     bodyEl.innerHTML = `
-      <table class="sp-table">
+      <table class="sp-table sp-overview">
         ${rows.map(([k, v, note]) => `
           <tr>
             <td class="sp-k">${k}</td>
@@ -118,8 +120,10 @@ export function createScreenPanel({ onClose } = {}) {
   }
 
   async function renderPairing() {
+    const request = revision;
     bodyEl.innerHTML = '<p class="sp-loading">读取中…</p>';
     const t = await fetchToken().catch(() => null);
+    if (request !== revision) return;
     if (!t) {
       bodyEl.innerHTML = '<p class="sp-error">读取 /api/token 失败（后端未启动？）</p>';
       return;
@@ -134,7 +138,7 @@ export function createScreenPanel({ onClose } = {}) {
       </ol>
       <p class="sp-lead">配对令牌（重置后旧令牌立即失效，手机需重新扫码/手填）：</p>
       <pre class="sp-token">${esc(t.token || '（未返回）')}</pre>
-      <button type="button" class="sp-btn" data-reset-token>重置令牌（UC-08）</button>
+      <button type="button" class="sp-btn" data-reset-token>重置令牌</button>
       <p class="sp-note" data-reset-note>仅本机可重置（局域网设备调用返回 403）</p>
     `;
     bodyEl.querySelector('[data-reset-token]').addEventListener('click', async (e) => {
@@ -151,7 +155,7 @@ export function createScreenPanel({ onClose } = {}) {
         }).then((x) => x.json());
         if (r.ok) {
           tokenCache = { token: r.token };      // 就地换缓存，重渲染出新令牌
-          renderPairing();
+          if (request === revision) renderPairing();
         } else {
           noteEl.textContent = `重置失败：${r.error || '未知错误'}（本机浏览器应可重置，异常请查后端）`;
         }
@@ -163,7 +167,7 @@ export function createScreenPanel({ onClose } = {}) {
 
   function renderImport() {
     bodyEl.innerHTML = `
-      <p class="sp-lead">导入健康 App 导出的步数文件（UC-09 兜底）：JSON <code>{"steps": 3210}</code>
+      <p class="sp-lead">导入健康 App 导出的步数文件：JSON <code>{"steps": 3210}</code>
       或 Apple Health <code>export.xml</code>（StepCount 记录求和）。</p>
       <input type="file" accept=".json,.xml" class="sp-file" />
       <pre class="sp-result" data-import-result>尚未选择文件。</pre>
@@ -173,13 +177,42 @@ export function createScreenPanel({ onClose } = {}) {
     fileEl.addEventListener('change', () => onImportFile(fileEl.files?.[0], resultEl));
   }
 
+  async function renderWeek() {
+    const request = revision;
+    bodyEl.innerHTML = '<p class="sp-loading">正在读取近七天记录…</p>';
+    try {
+      const response = await fetch('/api/history/daily');
+      if (!response.ok) throw new Error();
+      const {days} = await response.json();
+      if (request !== revision) return;
+      const peak = Math.max(1, ...days.map(d => d.steps ?? 0));
+      const show = n => Number.isFinite(n) ? n.toLocaleString() : '—';
+      bodyEl.innerHTML = `
+        <table class="sp-table sp-week" aria-label="近七天健康记录">
+          <thead><tr><th>日期</th><th>步数</th><th>喝水（杯）</th><th>抽检（次）</th></tr></thead>
+          <tbody>${days.map((d,i) => `<tr>
+            <th scope="row">${i ? esc(d.day.slice(5).replace('-', '/')) : '今天'}</th>
+            <td><div class="sp-step-value">${Number.isFinite(d.steps)
+              ? `<meter min="0" max="${peak}" value="${d.steps}" aria-hidden="true"></meter>` : ''}
+              ${show(d.steps)}</div></td>
+            <td>${show(d.cups)}</td><td>${show(d.checks)}</td>
+          </tr>`).join('')}</tbody>
+        </table>
+        <p class="sp-note">按东八区自然日统计。步数取当天最后一次同步值，横条以这七天的最高步数为基准。「—」表示没有记录。</p>`;
+    } catch {
+      if (request !== revision) return;
+      bodyEl.innerHTML = '<p class="sp-error">暂时无法读取本机记录。</p><button class="sp-btn" type="button">重新读取</button>';
+      bodyEl.querySelector('button').onclick = renderWeek;
+    }
+  }
+
   function renderPrivacy() {
     bodyEl.innerHTML = `
       <ul class="sp-privacy">
         <li>摄像头画面：<b>不落盘 · 不上传</b>（抽检只留关键点数值）</li>
         <li>姿态数据：仅关键点角度，不存图像</li>
-        <li>前台应用：仅应用名称 + 使用时长</li>
-        <li>步数：本地记录，不上传第三方</li>
+        <li>前台应用：当前未采集</li>
+        <li>步数和喝水次数：保存在本机，喝水记录只保留每日杯数和最后一次时间</li>
       </ul>
       <button type="button" class="sp-btn" data-history>查看本地数据明细</button>
       <div data-history-out></div>
@@ -187,9 +220,9 @@ export function createScreenPanel({ onClose } = {}) {
     bodyEl.querySelector('[data-history]').addEventListener('click', async (e) => {
       const out = bodyEl.querySelector('[data-history-out]');
       out.innerHTML = '<p class="sp-loading">读取中…</p>';
-      const dayStart = new Date();
-      dayStart.setHours(0, 0, 0, 0);
-      const q = `/api/history?from=${dayStart.getTime()}&to=${Date.now()}`;
+      const now = Date.now();
+      const dayStart = Math.floor((now+28800000)/86400000)*86400000-28800000;
+      const q = `/api/history?from=${dayStart}&to=${now}`;
       try {
         const r = await fetch(q);
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -199,13 +232,13 @@ export function createScreenPanel({ onClose } = {}) {
           ? `<table class="sp-table sp-history">
               <tr><th>时间</th><th>姿态</th><th>前台应用</th><th>步数</th></tr>
               ${samples.map((s) => `<tr>
-                <td>${new Date(s.ts).toTimeString().slice(0, 8)}</td>
+                <td>${new Date(s.ts).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})}</td>
                 <td>${esc(s.pose_state ?? '—')}</td>
                 <td>${esc(s.behavior_app ?? '—')}</td>
                 <td>${s.steps ?? '—'}</td>
               </tr>`).join('')}
              </table>
-             <p class="sp-note">今日共 ${data.samples.length} 条，显示最近 20 条（GET /api/history）</p>`
+             <p class="sp-note">今日读取 ${data.samples.length} 条，显示最近 20 条（GET /api/history）</p>`
           : '<p class="sp-note">今日暂无记录。</p>';
       } catch (err) {
         out.innerHTML = `<p class="sp-error">读取失败：${esc(err.message)}</p>`;
@@ -248,6 +281,7 @@ export function createScreenPanel({ onClose } = {}) {
 
   // ---- 设置标签（协议 v0.2 增 4 · UC-05）：GET 回填 → 字段级 POST，改配置即生效（BR-13）----
   async function renderSettings() {
+    const request = revision;
     bodyEl.innerHTML = '<p class="sp-loading">读取中…</p>';
     let s;
     try {
@@ -255,16 +289,18 @@ export function createScreenPanel({ onClose } = {}) {
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       s = (await r.json()).settings;
     } catch (err) {
+      if (request !== revision) return;
       bodyEl.innerHTML = `<p class="sp-loading">设置读取失败：${esc(err.message)}</p>`;
       return;
     }
+    if (request !== revision) return;
     const qh = s.quiet_hours || {};
     bodyEl.innerHTML = `
       <table class="sp-table sp-settings">
         <tr><td>喝水提醒间隔</td><td><input class="sp-input" data-set="drink_interval_min" type="number" min="1" max="720" value="${esc(String(s.drink_interval_min ?? 60))}"> 分钟</td></tr>
         <tr><td>起身提醒间隔</td><td><input class="sp-input" data-set="standup_interval_min" type="number" min="1" max="720" value="${esc(String(s.standup_interval_min ?? 45))}"> 分钟</td></tr>
-        <tr><td>姿态防抖</td><td><input class="sp-input" data-set="posture_debounce_sec" type="number" min="0" max="60" step="0.5" value="${esc(String(s.posture_debounce_sec ?? 3))}"> 秒</td></tr>
-        <tr><td>起身计时重置</td><td><input class="sp-input" data-set="standup_reset_sec" type="number" min="5" max="3600" value="${esc(String(s.standup_reset_sec ?? 60))}"> 秒<span class="sp-note">（= 状态机 away 判定防抖，影响离开判定与起身计数）</span></td></tr>
+        <tr><td>姿态变化确认时间</td><td><input class="sp-input" data-set="posture_debounce_sec" type="number" min="0" max="60" step="0.5" value="${esc(String(s.posture_debounce_sec ?? 3))}"> 秒</td></tr>
+        <tr><td>起身计时重置</td><td><input class="sp-input" data-set="standup_reset_sec" type="number" min="5" max="3600" value="${esc(String(s.standup_reset_sec ?? 60))}"> 秒<span class="sp-note">（持续离开座位达到该时长后计为起身）</span></td></tr>
         <tr><td>静默时段</td><td>
           <input class="sp-input" data-qh="from" type="time" value="${esc(qh.from || '22:00')}"> 至
           <input class="sp-input" data-qh="to" type="time" value="${esc(qh.to || '07:00')}">
@@ -273,30 +309,31 @@ export function createScreenPanel({ onClose } = {}) {
         <tr><td>摄像头</td><td><label><input type="checkbox" data-set="camera_enabled" ${s.camera_enabled ? 'checked' : ''}> 启用（改动需重启后端生效）</label></td></tr>
       </table>
       <button type="button" class="sp-btn" data-save-settings>保存设置</button>
-      <p class="sp-note" data-settings-note>保存即生效（BR-13）· 本次运行有效，重启恢复 config.yaml；静默时段内只压声音，视觉照常（BR-06）</p>
+      <p class="sp-note" data-settings-note>偏好保存在本机，重启后保留。静默时段仍显示画面提示。</p>
     `;
     bodyEl.querySelector('[data-save-settings]').addEventListener('click', async (e) => {
       const note = bodyEl.querySelector('[data-settings-note]');
-      const num = (sel, fallback) => {
-        const v = Number(bodyEl.querySelector(sel).value);
-        return Number.isFinite(v) ? v : fallback;
-      };
-      const qhOff = bodyEl.querySelector('[data-qh="off"]').checked;
-      const payload = {
-        drink_interval_min: num('[data-set="drink_interval_min"]', 60),
-        standup_interval_min: num('[data-set="standup_interval_min"]', 45),
-        posture_debounce_sec: num('[data-set="posture_debounce_sec"]', 3),
-        standup_reset_sec: num('[data-set="standup_reset_sec"]', 60),
-        camera_enabled: bodyEl.querySelector('[data-set="camera_enabled"]').checked,
-      };
-      if (!qhOff) {
-        payload.quiet_hours = {
-          from: bodyEl.querySelector('[data-qh="from"]').value || '22:00',
-          to: bodyEl.querySelector('[data-qh="to"]').value || '07:00',
-        };
-      } else {
-        payload.quiet_hours = null;
+      const button = e.currentTarget;
+      const payload = {};
+      for (const input of bodyEl.querySelectorAll('[data-set]')) {
+        const key = input.dataset.set;
+        input.required = input.type === 'number';
+        if (!input.reportValidity()) return;
+        const value = input.type === 'checkbox' ? input.checked : input.valueAsNumber;
+        if (value !== s[key]) payload[key] = value;
       }
+      const quiet = !bodyEl.querySelector('[data-qh="off"]').checked;
+      const hours = quiet ? {} : null;
+      for (const input of bodyEl.querySelectorAll('input[type="time"]')) {
+        input.required = quiet;
+        if (!input.reportValidity()) return;
+        if (quiet) hours[input.dataset.qh] = input.value;
+      }
+      if (hours?.from !== s.quiet_hours?.from || hours?.to !== s.quiet_hours?.to) {
+        payload.quiet_hours = hours;
+      }
+      button.disabled = true;
+      note.textContent = '正在保存…';
       try {
         const r = await fetch('/api/settings', {
           method: 'POST',
@@ -307,18 +344,29 @@ export function createScreenPanel({ onClose } = {}) {
           note.textContent = `保存失败：${r.error}${r.field ? `（字段 ${r.field}）` : ''}`;
           return;
         }
-        note.textContent = `已保存：${r.applied.join('、')} 生效`
-          + (r.pending_restart ? '；摄像头项需重启后端' : '');
+        Object.assign(s,payload);
+        note.textContent = r.pending_restart
+          ? '已保存到本机。重启后端后，摄像头设置才会生效。'
+          : '已保存到本机，重启后保留。';
       } catch (err) {
         note.textContent = `保存失败：${err.message}`;
+      } finally {
+        button.disabled = false;
       }
     });
   }
 
   function renderTab(tab) {
-    currentTab = tab;
-    tabEls.forEach((el) => el.classList.toggle('is-active', el.dataset.tab === tab));
+    revision++;
+    bodyEl.scrollTop = 0;
+    tabEls.forEach((el) => {
+      const active = el.dataset.tab === tab;
+      el.classList.toggle('is-active', active);
+      el.setAttribute('aria-pressed', String(active));
+      if (active) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    });
     if (tab === 'overview') renderOverview();
+    else if (tab === 'week') renderWeek();
     else if (tab === 'settings') renderSettings();
     else if (tab === 'pairing') renderPairing();
     else if (tab === 'import') renderImport();
@@ -338,6 +386,7 @@ export function createScreenPanel({ onClose } = {}) {
 
   function closePanel() {
     if (!open_) return;
+    revision++;
     open_ = false;
     root.hidden = true;
     onClose?.(); // pi 终验：✕ 关浮窗后 monitor 淡出还挂着，轨道一拖见幽灵

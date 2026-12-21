@@ -238,3 +238,12 @@ test('环境里没有 WebSocket 时只报错，不抛异常', () => {
   assert.equal(live.connected, false);
   assert.equal(events.length, 1);
 });
+
+test('兼容旧版 pose_state，抽检消息即使带同名字段也独立处理', () => {
+  const { events, sockets } = setup();
+  sockets[0].open();
+  sockets[0].send({ pose_state: 'slouch' });
+  sockets[0].send({ type: 'sitting', pose_state: 'upright' });
+  assert.equal(events[1][1].pose.state, 'slouch');
+  assert.equal(events[2][0], 'sitting');
+});

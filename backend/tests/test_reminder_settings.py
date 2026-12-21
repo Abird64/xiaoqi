@@ -101,10 +101,10 @@ def test_in_quiet_hours_cross_midnight():
 
 # ---------------- /api/settings 端点 ----------------
 
-def _app():
+def _app(tmp_path):
     from xiaoqi.main import create_app
     cfg = Config(token=secrets.token_urlsafe(8),
-                 db_path=Path(tempfile.gettempdir()) / "xq-test-settings.db")
+                 db_path=tmp_path / "settings.db")
     return create_app(cfg, sim=True), cfg
 
 
@@ -116,7 +116,7 @@ def _loopback(app):
 def test_settings_roundtrip(tmp_path):
     """TestClient 不能嵌进 asyncio.run 的异步 with——改用 portal 模式：
     同步 TestClient 挂 lifespan，httpx ASGI 走同一 app（lifespan 已活）。"""
-    app, cfg = _app()
+    app, cfg = _app(tmp_path)
     with TestClient(app):                      # lifespan 起：线程/事件流就绪
         transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 55555))
 
@@ -142,7 +142,7 @@ def asyncio_run(coro):
 
 
 def test_settings_invalid_field(tmp_path):
-    app, cfg = _app()
+    app, cfg = _app(tmp_path)
     with TestClient(app):
         transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 55555))
 
@@ -164,7 +164,7 @@ def test_settings_invalid_field(tmp_path):
 
 def test_settings_get_value_postable(tmp_path):
     """GET 回填的每个数值字段必须能原样 POST 成功（自洽：不改任何东西也能保存）。"""
-    app, cfg = _app()
+    app, cfg = _app(tmp_path)
     cfg.debounce["away"] = 4.0            # config.yaml 实际值（低于 POST 下限 5）
     with TestClient(app):
         transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 55555))
@@ -195,7 +195,7 @@ def test_settings_get_value_postable(tmp_path):
 def test_settings_reject_is_atomic(tmp_path):
     """合法字段 + 非法字段混合 → 400，且合法字段也不生效（12-15 pi 审核
     第 4 条：旧实现边遍历边写，400 时 water_sec 已被改掉）。"""
-    app, cfg = _app()
+    app, cfg = _app(tmp_path)
     with TestClient(app):
         transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 55555))
 
@@ -211,7 +211,7 @@ def test_settings_reject_is_atomic(tmp_path):
 
 
 def test_settings_camera_enabled_flags_restart(tmp_path):
-    app, cfg = _app()
+    app, cfg = _app(tmp_path)
     cfg.camera_enabled = True
     with TestClient(app):
         transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 55555))
@@ -226,3 +226,39 @@ def test_settings_camera_enabled_flags_restart(tmp_path):
     assert body["applied"] == ["camera_enabled"]
     assert body["pending_restart"] is True       # 诚实口径：不假装热更摄像头线程
     assert cfg.camera_enabled is False
+
+
+def test_settings_restart_and_partial_update(tmp_path):
+    app, _ = _app(tmp_path)
+    hours = {"from": "22:30", "to": "07:15"}
+    with TestClient(app) as c:
+        r = c.post("/api/settings", json={"drink_interval_min": 47, "quiet_hours": hours,
+                                         "posture_debounce_sec": 2.5, "camera_enabled": False})
+        assert r.json()["pending_restart"]
+        assert c.post("/api/settings", json={"standup_reset_sec": 80}).json()["pending_restart"]
+        assert c.post("/api/settings", json={"drink_interval_min": 6, "unknown": 1}).status_code == 400
+
+    app, cfg = _app(tmp_path)
+    cfg.standup_sec = 2400
+    with TestClient(app) as c:
+        settings = c.get("/api/settings").json()["settings"]
+        assert settings == {"drink_interval_min": 47, "standup_interval_min": 40,
+                            "posture_debounce_sec": 2.5, "standup_reset_sec": 80,
+                            "quiet_hours": hours, "camera_enabled": False}
+        assert not c.post("/api/settings", json={"quiet_hours": None}).json()["pending_restart"]
+    app, _ = _app(tmp_path)
+    with TestClient(app) as c:
+        assert c.get("/api/settings").json()["settings"]["quiet_hours"] is None
+
+
+def test_settings_failed_write_keeps_runtime_config(tmp_path, monkeypatch):
+    import sqlite3
+
+    def fail(_):
+        raise sqlite3.OperationalError("disk full")
+
+    app, cfg = _app(tmp_path)
+    with TestClient(app) as c:
+        monkeypatch.setattr(app.state.store, "save_preferences", fail)
+        assert c.post("/api/settings", json={"drink_interval_min": 7}).status_code == 503
+        assert cfg.water_sec == 1800

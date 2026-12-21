@@ -4,7 +4,7 @@
  *
  * 结构（照参考图截图）：
  *   - 左上：演示工具条 10 钮（视角方式/电脑设置/配置/导入/隐形/镜子/日历/水杯/监视/相机）
- *   - 左下：今日步数卡（XQ-006 手机同步）+ 坐姿抽检行（XQ-012）+ 伙伴状态卡（正直（健康）式样 + 状态点）
+ *   - 左下：今日步数卡（XQ-006 手机同步）+ 坐姿抽检行（XQ-012）+ 伙伴动作卡
  *   - 右上：FPS（M3-6 取证用，小且淡）
  *   - 底部中间：toast（演示占位提示，1.6s 自灭）
  *
@@ -14,24 +14,13 @@
  * 抽检行（setSitting）是 XQ-012 的独立通路：60s 一次、单帧绝对阈值，不参与状态机。
  */
 
-/** 伙伴状态枚举 → 展示文案 + 状态点色调（与后端 machine.py 6 值枚举对齐） */
-const STATE_MAP = {
-  upright:    { text: '正直（健康）', tone: 'ok' },
-  slouch:     { text: '驼背（注意）', tone: 'warn' },
-  desk_hunch: { text: '伏案（提醒）', tone: 'warn' },
-  away:       { text: '离开（待机）', tone: 'idle' },
-  drinking:   { text: '喝水（计数）', tone: 'info' },
-  unknown:    { text: '检测中', tone: 'idle' },
-  // 2026-12-16 起坐姿抽检由分类模型输出 normal / abnormal（异常含驼背、歪头等）
-  normal:     { text: '正常（健康）', tone: 'ok' },
-  abnormal:   { text: '异常（注意）', tone: 'warn' },
-};
+import { actions, describeCheck } from './partner-status.js';
 
 /** 演示工具条（文案与参考图截图逐字一致） */
 const TOOLS = [
   ['view', '视角方式'], ['pc', '电脑设置'], ['config', '配置'], ['import', '导入'],
   ['stealth', '隐形'], ['mirror', '镜子'], ['calendar', '日历'], ['mug', '水杯'],
-  ['monitor', '监视'], ['camera', '相机'],
+  ['monitor', '监视'], ['camera', '隐私'],
 ];
 
 export function createHud({ onTool, onCalibrate, onDrink, initialState = 'upright', showToolbar = true } = {}) {
@@ -40,35 +29,52 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
 
   // 骨架：静态文案走 innerHTML（与 XQ-008 同一约定）；动态文案一律 textContent
   root.innerHTML = `
-    <div class="hud-toolbar" data-hud="toolbar">
+    <div class="hud-toolbar" role="group" aria-label="房间工具" data-hud="toolbar">
       ${TOOLS.map(([id, label]) => `<button class="hud-tool" type="button" data-tool="${id}">${label}</button>`).join('')}
     </div>
-    <div class="hud-steps" data-hud="steps" data-tone="idle">
-      <span class="hud-steps-label">今日步数</span>
-      <span class="hud-steps-row">
-        <span class="hud-steps-value" data-hud="steps-value">无数据</span>
-        <span class="hud-steps-unit" data-hud="steps-unit"></span>
-      </span>
-      <span class="hud-steps-note" data-hud="steps-note">等待手机同步</span>
-      <span class="hud-steps-note" data-hud="drink-note" hidden></span>
-    </div>
-    <div class="hud-check" data-hud="check" data-tone="idle">
-      <span class="hud-check-label">坐姿抽检</span>
-      <span class="hud-check-value" data-hud="check-value">等待首次抽检</span>
-    </div>
-    <div class="hud-partner" data-hud="partner">
-      <span class="hud-dot is-idle" data-hud="dot"></span>
-      <span class="hud-partner-body">
-        <span class="hud-partner-label">伙伴状态</span>
-        <span class="hud-partner-value" data-hud="state">—</span>
-      </span>
-    </div>
+    <section class="hud-summary" aria-label="今日健康">
+      <header class="hud-brand">
+        <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#527668" d="M12 21C4 21 2 16 2 9q11 0 10 12"/>
+          <path fill="#93a66c" d="M13 18Q11 4 22 3q1 12-9 15"/>
+        </svg>
+        <strong>小栖</strong>
+        <span data-hud="connection">未连接</span>
+        <button type="button" class="hud-privacy" aria-label="隐私说明" title="隐私说明">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M12 2 3.5 6v5q0 7 8.5 11 8.5-4 8.5-11V6Z"/>
+            <path d="m8 12 3 3 5-6"/>
+          </svg>
+        </button>
+      </header>
+      <div class="hud-steps" data-hud="steps" data-tone="idle">
+        <span class="hud-steps-label">今日步数</span>
+        <span class="hud-steps-row">
+          <span class="hud-steps-value" data-hud="steps-value">无数据</span>
+          <span class="hud-steps-unit" data-hud="steps-unit"></span>
+        </span>
+        <span class="hud-steps-note" data-hud="steps-note">等待手机同步</span>
+        <span class="hud-steps-note" data-hud="drink-note" hidden></span>
+      </div>
+      <div class="hud-check" data-hud="check" data-tone="idle">
+        <span class="hud-check-label">坐姿抽检</span>
+        <span class="hud-check-value" data-hud="check-value">等待首次抽检</span>
+      </div>
+      <div class="hud-partner" data-hud="partner">
+        <span class="hud-dot is-idle" data-hud="dot"></span>
+        <span class="hud-partner-body">
+          <span class="hud-partner-label">小栖在做什么</span>
+          <span class="hud-partner-value" data-hud="state">—</span>
+        </span>
+      </div>
+    </section>
     <div class="hud-fps" data-hud="fps">-- FPS</div>
     <div class="hud-toast" data-hud="toast" role="status"></div>
 
     <!-- 物件浮卡（界面原型：相机=隐私快捷卡，镜子=校准入口；轻量浮层，不是页面） -->
     <div class="hud-card" data-hud="card-privacy" hidden>
-      <header>小相机 · 摄像头状态（UC-10）</header>
+      <header>隐私说明</header>
+      <button type="button" class="hud-privacy-close" aria-label="关闭隐私说明">×</button>
       <ul>
         <li>摄像头画面：<b>不落盘 · 不上传</b></li>
         <li>姿态：仅关键点数值，不存图像</li>
@@ -77,7 +83,7 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
       <p class="hud-card-note">明细在电脑屏 ·「隐私」标签（点显示器）</p>
     </div>
     <div class="hud-card" data-hud="card-calibrate" hidden>
-      <header>镜子 · 坐姿校准（UC-07）</header>
+      <header>镜子 · 坐姿校准</header>
       <p class="hud-card-state" data-hud="calibrate-state">读取校准状态…</p>
       <div class="hud-card-actions">
         <button type="button" class="hud-card-btn" data-hud="calibrate-btn">重新校准</button>
@@ -87,20 +93,21 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
     </div>
     <!-- 水杯卡（UC-03）：点击水杯 = 看今日数据；「记一杯」是卡内显式动作 -->
     <div class="hud-card" data-hud="card-drink" hidden>
-      <header>水杯 · 今日喝水（UC-03）</header>
+      <header>水杯 · 今日喝水</header>
       <p class="hud-card-state" data-hud="drink-count">今日喝水：—</p>
       <p class="hud-card-state" data-hud="drink-last" hidden></p>
       <div class="hud-card-actions">
         <button type="button" class="hud-card-btn" data-hud="drink-btn">记一杯</button>
         <button type="button" class="hud-card-btn hud-card-btn-ghost" data-hud="card-close">关闭</button>
       </div>
-      <p class="hud-card-note">记一杯 = 标记已喝水 · 杯中水位随次数升高（后端 60s 幂等）</p>
+      <p class="hud-card-note">每记一杯，水位下降 ¼。60 秒内重复点击只记一次。</p>
     </div>
 
     <button class="hud-restore" type="button" data-hud="restore" hidden>显示界面</button>
   `;
   document.body.appendChild(root);
 
+  const connectionEl = root.querySelector('[data-hud="connection"]');
   const toolbarEl = root.querySelector('[data-hud="toolbar"]');
   const stepsEl = root.querySelector('[data-hud="steps"]');
   const stepsValueEl = root.querySelector('[data-hud="steps-value"]');
@@ -189,6 +196,16 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
 
   // ---- 物件浮卡：同一时刻至多一张（隐私卡 / 校准卡互斥）----
   let openCard = null;
+  const privacyButton = root.querySelector('.hud-privacy');
+  const closePrivacy = root.querySelector('.hud-privacy-close');
+  privacyButton.addEventListener('click', () => {
+    onTool?.('camera');
+    closePrivacy.focus();
+  });
+  closePrivacy.addEventListener('click', () => {
+    hideCard();
+    privacyButton.focus();
+  });
 
   function hideCard() {
     if (!openCard) return;
@@ -237,7 +254,7 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
     setState(key) {
       if (key === lastStateKey) return; // 同值重入不闪不碰 DOM
       lastStateKey = key;
-      const s = STATE_MAP[key];
+      const s = actions[key];
       if (s) {
         stateEl.textContent = s.text;
         dotEl.className = `hud-dot is-${s.tone}`;
@@ -249,6 +266,8 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
     },
     /** 是否已连上数据源（XQ-006 接 WS 后调用；当前只切样式类） */
     setConnected(connected) {
+      const label = connected ? '已连接' : '未连接';
+      if (connectionEl.textContent !== label) connectionEl.textContent = label;
       partnerEl.classList.toggle('is-live', Boolean(connected));
     },
     /**
@@ -263,20 +282,12 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
     setSitting(msg) {
       const r = (msg && (msg.sitting || msg)) || {};
       const ts = Number(r.ts ?? msg?.ts);
-      if (r.ok === false || !r.state) {
-        checkEl.dataset.tone = 'idle';
-        checkValueEl.textContent = r.error ? '抽检失败' : '等待首次抽检';
-        checkEl.title = r.error || '';
-        return;
-      }
-      const s = STATE_MAP[r.state];
-      const conf = Number(r.confidence);
-      const pct = Number.isFinite(conf) && conf > 0 ? `${Math.round(conf * 100)}%` : '—';
-      // 用抓拍时刻，不用「现在」：最新一条可能是几分钟前的，界面不能骗人
-      const hms = Number.isFinite(ts) ? new Date(ts).toTimeString().slice(0, 8) : '--:--:--';
-      checkEl.dataset.tone = s ? s.tone : 'idle';
-      checkValueEl.textContent = `${hms} · ${s ? s.text : r.state} · ${pct}`;
-      checkEl.title = r.reason_text || '';
+      const check = describeCheck(r);
+      const time = Number.isFinite(ts) && ts > 0 && (r.state || r.error)
+        ? new Date(ts).toTimeString().slice(0,8)+' · ' : '';
+      checkEl.dataset.tone = check.tone;
+      checkValueEl.textContent = time+check.text;
+      checkEl.title = r.error || '';
       flashCard(checkEl); // 60s 一轮的结果回流必须可见（AC-07 实测观测点）
     },
     /**

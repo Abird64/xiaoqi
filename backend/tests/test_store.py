@@ -63,3 +63,21 @@ def test_concurrent_writes_all_persisted(tmp_path):
     [t.start() for t in ts]; [t.join() for t in ts]
     assert len(st.query(0, 30_000)) == 60
     st.close()
+
+
+def test_daily_history_utc8_and_missing_samples(tmp_path):
+    store = Store(tmp_path / "week.db")
+    midnight = 20000 * 86400000 - 8 * 3600000
+    try:
+        store.write_event(_state_event(midnight - 1, 7200))
+        store.write_event(_state_event(midnight, 0))
+        store.write_event(_state_event(midnight + 5, 42))
+        store.write_event({"type": "sitting", "ts": midnight + 4})
+        days = store.daily_history(midnight + 10)
+        assert len(days) == 7
+        assert days[0]["steps"] == 42 and days[0]["checks"] == 1
+        assert days[1]["steps"] == 7200 and days[1]["checks"] is None
+        assert days[2]["steps"] is None
+        assert store.daily_history(midnight)[0]["steps"] == 0
+    finally:
+        store.close()

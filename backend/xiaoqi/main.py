@@ -5,6 +5,7 @@ import asyncio
 import contextlib
 import logging
 import secrets
+import sqlite3
 from pathlib import Path
 
 from fastapi import (FastAPI, HTTPException, Query, Request, WebSocket,
@@ -33,12 +34,22 @@ HISTORY_MAX_RANGE_MS = 7 * 24 * 3600 * 1000
 
 def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
     cfg = cfg or load_config()
+    camera_allowed = cfg.camera_enabled
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
         loop = asyncio.get_running_loop()
         hub.bind_loop(loop)
         store = Store(cfg.db_path)
+        drinks.attach_store(store)
+        # 只恢复用户明确保存的字段，未覆盖项仍采用本次启动配置。
+        for key, value in store.read_preferences().items():
+            plan = settings_plan({key: value})
+            if isinstance(plan, list):
+                apply_settings(plan)
+            else:
+                log.warning("忽略无效的本地设置 %s", key)
+        app.state.camera_at_start = cfg.camera_enabled
 
         async def persist_and_stats(event: dict):
             # 坐姿当日统计（增 3）与落库吃同一事件流；统计挂了不能打断落库
@@ -57,7 +68,9 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
         spot = None
         if sim:
             log.info("--sim：坐姿抽检不启用（演示用合成数据，不占真摄像头）")
-        elif getattr(cfg, "sitting_enabled", False):
+        elif not cfg.camera_enabled:
+            log.info("摄像头已关闭，不启动坐姿抽检")
+        elif cfg.sitting_enabled:
             # 模型加载是同步的（torch import + 88MB 权重），放在这里会阻塞启动数秒
             spot = SpotCheckThread(cfg, store=store, hub=hub)
             app.state.spot = spot
@@ -75,7 +88,7 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
                      spot.interval, spot.camera_index)
         else:
             reason = (spot.last_error if spot is not None
-                      else "坐姿抽检未启用（sitting.enabled=false）")
+                      else camera_status())
             log.error("没有可用的姿态源：%s", reason)
             hub.publish_threadsafe({
                 "type": "error", "code": "POSE_UNAVAILABLE", "message": reason})
@@ -136,6 +149,11 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
 
     app.include_router(build_router(cfg, hub, phone, drinks))
 
+    def camera_status():
+        if not app.state.camera_at_start:
+            return "摄像头已关闭"
+        return "模拟模式不启用坐姿抽检" if sim else "坐姿抽检未启用（sitting.enabled=false）"
+
     @app.get("/api/settings")
     async def get_settings():
         """增 4（UC-05）：当前生效配置。协议字段 ↔ Config 字段换算在此，前端拿到的
@@ -174,29 +192,36 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
         if not isinstance(body, dict):
             return JSONResponse(status_code=400,
                                 content={"ok": False, "error": "INVALID_JSON"})
-        applied, pending_restart = [], False
+        plan = settings_plan(body)
+        if not isinstance(plan, list):
+            return plan
+        # 先提交事务，失败时运行中的提醒配置也保持原值。
+        try:
+            app.state.store.save_preferences({
+                field: (value if attr == "quiet_hours" else body[field])
+                for field, attr, value in plan
+            })
+        except sqlite3.Error:
+            log.exception("保存偏好失败")
+            return JSONResponse(status_code=503, content={"ok": False, "error": "SAVE_FAILED"})
+        apply_settings(plan)
+        return {"ok": True, "applied": list(body),
+                "pending_restart": cfg.camera_enabled != app.state.camera_at_start}
 
-        # 先全量校验、再统一写入（12-15 pi 审核第 4 条：边遍历边写会让 400 时
-        # 前面字段已生效——非原子，前端整表单提交下用户看到失败但配置改了一半）。
-        plan: list[tuple[str, Any]] = []   # (attr/动作, 已换算的值)
-
-        # 第一阶段：全量校验，只攒 plan 不碰 cfg（12-15 pi 审核第 4 条：
-        # 边遍历边写会让 400 时前面字段已生效——非原子，前端整表单提交下
-        # 用户看到失败但配置改了一半）。
-        # plan 元素 = (协议字段名, cfg 属性名, 换算后的值)——applied 回协议
-        # 字段名（12-15 pi 二轮 B2：第一版 append 属性名，"water_sec"/
-        # "__debounce_away" 漏到 API，前端 toast 会念内部名，协议回归）。
+    def settings_plan(body):
+        plan = []
         for field, value in body.items():
             if field == "quiet_hours":
                 if value is None or (isinstance(value, dict)
                                      and _valid_hhmm(value.get("from"))
                                      and _valid_hhmm(value.get("to"))):
-                    plan.append(("quiet_hours", "quiet_hours", value))
+                    hours = {"from": value["from"], "to": value["to"]} if value else None
+                    plan.append(("quiet_hours", "quiet_hours", hours))
                 else:
                     return JSONResponse(status_code=400, content={
                         "ok": False, "error": "INVALID_FIELD", "field": field})
             elif field == "camera_enabled":
-                if isinstance(value, bool):
+                if isinstance(value, bool) and (not value or camera_allowed):
                     plan.append(("camera_enabled", "camera_enabled", value))
                 else:
                     return JSONResponse(status_code=400, content={
@@ -207,28 +232,19 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
                         or not (lo <= value <= hi):
                     return JSONResponse(status_code=400, content={
                         "ok": False, "error": "INVALID_FIELD", "field": field})
-                plan.append((field, attr, int(round(value * mul))))
+                plan.append((field, attr, value if attr == "debounce_default" else int(round(value * mul))))
             else:
                 return JSONResponse(status_code=400, content={
                     "ok": False, "error": "UNKNOWN_FIELD", "field": field})
 
-        # 第二阶段：统一写入；applied 记协议字段名（不是 cfg 属性名）
-        for field, attr, value in plan:
-            if attr == "quiet_hours":
-                cfg.quiet_hours = ({"from": value["from"], "to": value["to"]}
-                                   if value else None)
-            elif attr == "camera_enabled":
-                if value != cfg.camera_enabled:
-                    pending_restart = True
-                cfg.camera_enabled = value
-            elif attr == "__debounce_away":
+        return plan
+
+    def apply_settings(plan):
+        for _, attr, value in plan:
+            if attr == "__debounce_away":
                 cfg.debounce["away"] = float(value)
             else:
                 setattr(cfg, attr, value)
-            applied.append(field)
-
-        return {"ok": True, "applied": applied,
-                "pending_restart": pending_restart}
 
     def _valid_hhmm(v) -> bool:
         """HH:MM 24h 制，含范围校验（25:00 形状合法但语义非法）。"""
@@ -244,7 +260,8 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
         await ws.accept()
         await hub.add(ws)
         try:
-            await ws.send_json(hub.hello())          # 首帧全量快照（协议 3.1）
+            # 初次连接尚无喝水事件，跨日重连时缓存也可能仍是昨天的值。
+            await ws.send_json({**hub.hello(), "drink": drinks.snapshot()})
             while True:
                 await ws.receive_text()              # v0.1 前端不发消息，收到即忽略
         except WebSocketDisconnect:
@@ -259,7 +276,7 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
     async def get_state():
         spot = getattr(app.state, "spot", None)
         # drink（协议 v0.2 增 2）：当日喝水次数。快照合并由 hub 吃 state 事件，
-        # 这里直接展开一份保证 REST 首查即有（WS hello 走 hub.snapshot 已含）。
+        # 这里直接展开一份保证 REST 首查即有（WS hello 同样读取当前账本）。
         return {"v": 1, "type": "state", "ts": now_ms(), **hub.snapshot(),
                 "drink": drinks.snapshot(),
                 "sitting_today": sitting_today.snapshot(),
@@ -267,6 +284,10 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
                     "calibrated": calib.done,
                     "camera_error": (getattr(app.state.source, "last_error", None)
                                      or (spot.last_error if spot else None))}}
+
+    @app.get("/api/history/daily")
+    def get_daily_history():
+        return {"v": 1, "days": app.state.store.daily_history(now_ms())}
 
     @app.get("/api/history")
     async def get_history(
@@ -303,7 +324,7 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
         if spot is None:
             return {"v": 1, "enabled": False, "model_ready": False,
                     "camera_ready": False, "result": None,
-                    "last_error": "坐姿抽检未启用（config.yaml → sitting.enabled）"}
+                    "last_error": camera_status()}
         return {"v": 1, "enabled": True, **spot.snapshot()}
 
     @app.get("/api/sitting/history")

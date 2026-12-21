@@ -23,12 +23,22 @@ CREATE TABLE IF NOT EXISTS events (
   payload   TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
+CREATE TABLE IF NOT EXISTS daily_drinks (
+  day TEXT PRIMARY KEY,
+  cups INTEGER NOT NULL,
+  last_ts INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS preferences (
+  name TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS steps (
   day   TEXT PRIMARY KEY,
   steps INTEGER NOT NULL,
   ts    INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_events_kind ON events(kind);
+CREATE INDEX IF NOT EXISTS idx_events_kind_ts ON events(kind,ts);
 """
 
 
@@ -40,6 +50,58 @@ class Store:
         with self._lock:
             self._conn.executescript(SCHEMA)
             self._conn.commit()
+
+    def drink_snapshot(self, day: str) -> tuple[int, int | None]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT cups,last_ts FROM daily_drinks WHERE day=?", (day,)
+            ).fetchone()
+        return row or (0, None)
+
+    def record_drink(self, day: str, ts: int) -> int:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO daily_drinks VALUES (?,1,?) ON CONFLICT(day) DO UPDATE "
+                "SET cups=cups+1,last_ts=excluded.last_ts", (day, ts))
+            return self._conn.execute(
+                "SELECT cups FROM daily_drinks WHERE day=?", (day,)
+            ).fetchone()[0]
+
+    def daily_history(self, now: int) -> list[dict]:
+        """东八区七个自然日。按事件时间取每日末次步数，抽检只统计独立 sitting 帧。"""
+        day_ms, offset = 86400000, 28800000
+        start = (now + offset) // day_ms * day_ms - offset
+        days = []
+        with self._lock:
+            for i in range(7):
+                lo = start - i * day_ms
+                hi = min(now, lo + day_ms - 1)
+                day = time.strftime("%Y-%m-%d", time.gmtime((lo + offset) / 1000))
+                steps = self._conn.execute(
+                    "SELECT payload FROM events WHERE kind='phone' AND ts BETWEEN ? AND ? "
+                    "ORDER BY ts DESC,id DESC LIMIT 1", (lo, hi)).fetchone()
+                checks = self._conn.execute(
+                    "SELECT count(*) FROM events WHERE kind='sitting' AND ts BETWEEN ? AND ?",
+                    (lo, hi)).fetchone()[0]
+                drink = self._conn.execute(
+                    "SELECT cups FROM daily_drinks WHERE day=?", (day,)).fetchone()
+                days.append({"day": day,
+                             "steps": json.loads(steps[0])["phone"]["steps"] if steps else None,
+                             "checks": checks or None, "cups": drink[0] if drink else None})
+        return days
+
+    def read_preferences(self) -> dict:
+        with self._lock:
+            rows = self._conn.execute("SELECT name,value FROM preferences").fetchall()
+        return {name: json.loads(value) for name, value in rows}
+
+    def save_preferences(self, changes: dict) -> None:
+        with self._lock, self._conn:
+            self._conn.executemany(
+                "INSERT INTO preferences(name,value) VALUES(?,?) "
+                "ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+                [(key, json.dumps(value)) for key, value in changes.items()],
+            )
 
     def write_event(self, event: dict) -> None:
         # reminder / drink 的 state 事件不是姿态样本（pose_state=null），落进

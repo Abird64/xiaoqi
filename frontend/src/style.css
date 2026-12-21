@@ -1,8 +1,8 @@
 :root {
-  --hud-bg: rgba(20, 24, 30, 0.62);
+  --hud-bg: rgba(17, 26, 38, 0.82);
   --hud-border: rgba(255, 255, 255, 0.14);
   --hud-fg: #f2f1ec;
-  --hud-dim: rgba(242, 241, 236, 0.6);
+  --hud-dim: rgba(242, 241, 236, 0.78);
   --hud-warm: #ffd9a0;
   --hud-ok: #6fbf5a;
   --hud-warn: #e8a33d;
@@ -84,7 +84,7 @@ body {
 }
 
 .hud-tool:hover {
-  background: rgba(255, 217, 160, 0.2);
+  background: rgba(64, 54, 44, 0.94);
   border-color: rgba(255, 217, 160, 0.55);
 }
 
@@ -92,11 +92,27 @@ body {
   transform: scale(0.96);
 }
 
+/* 饮水记录和同步提示会改变卡片高度，交给布局计算间距。 */
+.hud-summary {
+  position: absolute;
+  bottom: 14px;
+  left: 14px;
+  display: grid;
+  gap: 6px;
+  max-width: calc(100% - 28px);
+}
+
+.hud-check {
+  grid-row: 1;
+}
+
+body:has(.screen-panel:not([hidden])) .hud-summary,
+.hud:has(.hud-card:not([hidden])) .hud-summary {
+  display: none;
+}
+
 /* ---- 左下：今日步数卡（XQ-006 手机同步；无数据 / 待同步 / 已同步 三态） ---- */
 .hud-steps {
-  position: absolute;
-  left: 14px;
-  bottom: 74px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -156,9 +172,6 @@ body {
 
 /* ---- 左下：坐姿抽检行（XQ-012；60s 一次，独立于伙伴状态，不覆盖它） ---- */
 .hud-check {
-  position: absolute;
-  left: 14px;
-  bottom: 152px;
   display: flex;
   align-items: baseline;
   gap: 7px;
@@ -187,9 +200,6 @@ body {
 
 /* ---- 左下：伙伴状态卡 ---- */
 .hud-partner {
-  position: absolute;
-  left: 14px;
-  bottom: 14px;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -258,10 +268,17 @@ body {
   animation: hud-flash 0.65s ease-out;
 }
 
+.study .hud-summary .hud-flash { animation-name: study-update; }
+
+@keyframes study-update {
+  from { border-color: #c98d48; background-color: #ffd99445; }
+  to { border-color: var(--hud-border); background-color: transparent; }
+}
+
 @keyframes hud-flash {
   0% {
     border-color: rgba(255, 217, 160, 0.9);
-    background-color: rgba(255, 217, 160, 0.18);
+    background-color: rgba(73, 59, 43, 0.94);
   }
   100% {
     border-color: var(--hud-border);
@@ -340,7 +357,9 @@ body {
   left: 50%;
   bottom: 130px;
   transform: translateX(-50%);
-  min-width: 300px;
+  width: calc(100% - 24px);
+  max-height: calc(100% - 200px);
+  overflow-y: auto;
   max-width: 380px;
   padding: 12px 16px 12px;
   border-radius: 12px;
@@ -637,4 +656,250 @@ body {
   border-radius: 6px;
   white-space: pre-wrap;
   min-height: 2.6em;
+}
+
+.hud button:focus-visible,
+.screen-panel :focus-visible {
+  outline: 2px solid var(--hud-warm);
+  outline-offset: -2px;
+}
+
+.screen-body {
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+
+.sp-file {
+  max-width: 100%;
+}
+
+@media (max-width: 800px), (max-height: 520px) {
+  .hud-toolbar {
+    right: 78px;
+    max-width: none;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    pointer-events: auto;
+    scrollbar-width: thin;
+  }
+
+  .hud-tool {
+    flex: none;
+    min-height: 40px;
+    font-size: 13px;
+  }
+
+  .hud-toast {
+    top: 68px;
+    bottom: auto;
+    width: max-content;
+    max-width: calc(100% - 24px);
+  }
+
+  .hud-card {
+    bottom: 14px;
+    max-height: calc(100% - 132px);
+  }
+
+  .hud-card-btn, .sp-btn, .screen-close, .screen-tabs button {
+    min-height: 40px;
+  }
+
+  .screen-window {
+    top: 68px;
+    transform: translateX(-50%);
+    width: calc(100% - 20px);
+    height: calc(100% - 80px);
+    border-width: 6px;
+    font-size: 14px;
+  }
+
+  .screen-title {
+    display: none;
+  }
+
+  .screen-close {
+    min-width: 40px;
+  }
+
+  .screen-tabs button {
+    padding-inline: 7px;
+  }
+
+  .sp-input {
+    font-size: 16px;
+    min-height: 36px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud *, .hud *::before, .hud *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* 工作角的纸色信息卡，沿用各业务状态的色调变量。 */
+.hud-brand, .hud.is-stealth .hud-summary, .study .hud-fps { display: none; }
+
+.study .hud-summary, .study .hud-card {
+  --hud-fg: #383b34;
+  --hud-dim: #65685e;
+  --hud-warm: #365b4d;
+  --hud-idle: #73756a;
+  --hud-warn: #a3481c;
+  --hud-ok: #30644d;
+  --hud-border: #76633b29;
+  color: var(--hud-fg);
+  background: rgba(255, 250, 237, .93);
+  border: 1px solid #fff9eb;
+  border-radius: 20px;
+  box-shadow: 0 8px 28px #36211824, 0 2px 5px #3621180c;
+  backdrop-filter: blur(16px);
+}
+.study .hud-summary {
+  padding: 12px 16px;
+  gap: 0;
+  left: max(18px, env(safe-area-inset-left));
+  bottom: max(18px, env(safe-area-inset-bottom));
+}
+.study .hud-brand {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 9px;
+  letter-spacing: .1em;
+  color: var(--hud-warm);
+}
+.study .hud-brand span {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--hud-dim);
+  letter-spacing: normal;
+}
+.study .hud-summary > div {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  border-top: 1px solid var(--hud-border);
+  padding: 9px 0;
+  backdrop-filter: none;
+}
+.study .hud-summary .hud-check {
+  grid-row: auto;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 12px;
+}
+.study .hud-summary .hud-partner { padding-bottom: 0; }
+.study .hud-partner-body {
+  flex: 1;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.study .hud-partner-value { font-size: 13px; }
+.study .hud-card { padding: 18px 20px; font-size: 14px; }
+.study .hud-card header { font-size: 16px; }
+.study .hud-card-btn { min-height: 40px; }
+.study .hud-card-btn:not(.hud-card-btn-ghost) { background: #386452; color: white; }
+.study .hud-card-btn:hover { filter: brightness(1.12); }
+
+@media (max-width: 600px) and (orientation: portrait) {
+  .study .hud-summary { right: 18px; grid-template-columns: 1fr 1fr; column-gap: 12px; }
+  .study .hud-brand { grid-column: 1 / -1; }
+  .study .hud-summary .hud-steps { grid-row: span 2; min-width: 0; }
+  .study .hud-summary .hud-check, .study .hud-partner-body { flex-wrap: wrap; gap: 4px; }
+}
+@media (max-height: 480px) {
+  .study .hud-summary { max-height: calc(100dvh - 36px); overflow: auto; pointer-events: auto; }
+}
+
+.hud-privacy, .hud-privacy-close {
+  pointer-events: auto;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.hud-privacy { margin: -6px -8px -6px 0; }
+.hud-privacy-close { position: absolute; right: 10px; top: 10px; font-size: 22px; }
+.hud-privacy:hover, .hud-privacy-close:hover { background: #809d842b; }
+
+.study .screen-window {
+  --hud-fg: #303d36;
+  --hud-info: #336454;
+  --hud-warm: #874223;
+  --hud-warn: #9c4019;
+  --hud-dim: #616a60;
+  --hud-border: #dedfd2;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.6;
+  background: #faf8ef;
+  border: 6px solid #363e39;
+  border-radius: 22px;
+  box-shadow: 0 20px 80px #36281950;
+  accent-color: var(--hud-info);
+}
+.study .screen-titlebar { background: #edf0e5; padding: 10px 14px; gap: 18px; }
+.study .screen-tabs { gap: 5px; }
+.study .screen-tabs button, .study .screen-close {
+  min-height: 38px;
+  min-width: 38px;
+  border-radius: 12px;
+}
+.study .screen-close { font-size: 21px; }
+.study .screen-tabs button:hover, .study .screen-close:hover { background: #dce3d5; }
+.study .screen-tabs button.is-active, .study .sp-btn {
+  background: var(--hud-info);
+  color: white;
+  border: 0;
+}
+.study .screen-body { padding: clamp(14px, 3vw, 32px); }
+.study .sp-btn { padding: 9px 19px; border-radius: 12px; margin-block: 10px; }
+.study .sp-btn:hover { background: #264c40; }
+.study .sp-input { background: #fffef9; padding: 6px; border-radius: 8px; }
+.study .sp-input[type=time] { width: 9em; }
+.study .sp-table td, .study .sp-table th { border-color: var(--hud-border); padding: 10px 6px; }
+.study .sp-token, .study .sp-result, .study .screen-body code { background: #f0ecdf; }
+.study .sp-overview tbody {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(210px,100%),1fr));
+  gap: 14px;
+}
+.study .sp-overview tr {
+  display: grid;
+  align-content: start;
+  padding: 18px;
+  border-radius: 16px;
+  border: 1px solid var(--hud-border);
+  background: #fffef8;
+}
+.study .sp-overview td { padding: 0; border: 0; }
+.study .sp-overview .sp-v { font-size: 21px; margin-block: 10px; color: var(--hud-info); }
+@media (max-width: 650px) {
+  .study .screen-titlebar { gap: 3px; padding: 6px; }
+  .study .screen-title { display: none; }
+  .study .screen-tabs button { padding-inline: 6px; min-height: 42px; }
+  .study .sp-settings tr, .study .sp-settings td { display: block; }
+  .study .sp-settings td:first-child { border: 0; padding-bottom: 0; font-weight: 600; }
+  .study .sp-input { font-size: 16px; }
+}
+
+.sp-week { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sp-week tr > :not(:first-child) { text-align: right; }
+.sp-week tbody tr:first-child { color: var(--hud-info); font-weight: 600; }
+.sp-step-value { display: flex; justify-content: flex-end; align-items: center; gap: 10px; }
+.sp-step-value meter { width: 10vw; max-width: 124px; margin-right: auto; }
+.sp-step-value meter::-webkit-meter-optimum-value { background: #719b7d; }
+@media (max-width: 560px) {
+  .sp-step-value meter { display: none; }
+  .sp-week { font-size: 12px; }
 }

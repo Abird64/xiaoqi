@@ -143,6 +143,11 @@ export function createLive({
       onError(new Error('WS 帧不是对象'));
       return;
     }
+    // 旧版姿态帧仅含 pose_state。抽检等独立消息不能进入伙伴状态。
+    if (typeof msg.pose_state === 'string' && !msg.pose &&
+        (msg.type == null || msg.type === 'hello' || msg.type === 'state')) {
+      msg = { ...msg, type: msg.type ?? 'state', pose: { state: msg.pose_state } };
+    }
     switch (msg.type) {
       case 'hello':
         onHello(msg);
