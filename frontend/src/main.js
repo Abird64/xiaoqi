@@ -32,12 +32,14 @@ import { createCalendarFace } from './scene/calendarFace.js';
 import { createLive } from './live.js';
 import { setupStudio } from './studio.js';
 import { describePhone } from './steps.js';
+import { normalizeDrink } from './drink-day.js';
 import { createInteract } from './interact.js';
 import { createDaylight } from './daylight.js';
 import { createScreenPanel } from './screen-panel.js';
 import { createPlantGrowth } from './scene/plant-growth.js';
 
 const params = new URLSearchParams(location.search);
+const FLAGS = { free: params.get('free') === '1' }; // relaxPolar/restorePolar 与 viewer 共用的 free 判定
 // 数值型 URL 参数：缺省 / 非数字 → undefined（沿用默认机位）
 const num = (key) => {
   const raw = params.get(key);
@@ -67,7 +69,7 @@ const viewer = createViewer(canvas, {
   azimuth: num('az'),
   elevation: num('el'),
   distance: num('dist'),
-  free: params.get('free') === '1', // 解除视角扇区锁（调试/取证用）
+  free: FLAGS.free, // 解除视角扇区锁（调试/取证用；relaxPolar 同源）
 });
 
 // ---- 房间 ----
@@ -109,6 +111,7 @@ const initialState = params.get('state') || 'upright';
 const hud = createHud({
   onTool: handleTool,
   onCalibrate: handleCalibrate,
+  onDrink: () => markDrank(), // 水杯卡「记一杯」：显式动作才 POST（点击水杯≠记录）
   initialState,
   // 演示工具条降级为调试辅助（界面原型原则二：入口 = 物件，不是胶囊按钮）。
   // 默认隐藏；?hud=1 显式打开（验收/调试用）。
@@ -285,32 +288,82 @@ const VIEWS = {
   default:  { pos: orbitPos(DEFAULT_CAM), tgt: [...DEFAULT_CAM.target] },  // 房间总览
   desk:     { pos: [0.6, 1.45, -0.6], tgt: [-1.5, 0.85, -1.45] }, // 桌面近景
   chair:    { pos: [0.1, 1.35, -0.5], tgt: [-2.06, 0.8, -1.45] }, // 椅位小怪兽特写
-  monitor:  { pos: [-0.3, 1.25, -1.45], tgt: [-1.30, 1.12, -1.45] }, // 显示器（屏面朝 -x）
-  mirror:   { pos: [0.3, 1.5, 0.3],   tgt: [-2.85, 1.42, -0.55] }, // 椭圆镜
-  calendar: { pos: [0.3, 1.95, -0.75],tgt: [-2.85, 1.92, -1.85] }, // 挂历
-  mug:      { pos: [-0.8, 1.35, -1.2], tgt: [-2.45, 0.78, -2.55] }, // 水杯（矮柜上）
+  // mug/monitor/mirror/calendar 的落点按 room.js 实际世界坐标反推（此前 mug
+  // 落点 (-2.45,0.78,-2.55) 还停在旧摆位，点击后镜头飞向左墙角空地）。
+  // mug：桌面左前角 (-1.7,0.609,-0.55)，杯体中心 ≈ (-1.7,0.68,-0.55)。
+  // 俯角 51°。陶瓷改玻璃杯后（用户定稿）壁透明，侧俯视就能同时读
+  // 杯内液面与壁后水柱，不必再 65° 顶视清内壁沿。flyTo 落地仍放宽
+  // minPolarAngle（见 relaxPolar）；水位读数以自动弹出的数据卡为准。
+  mug:      { pos: [-1.46, 1.13, -0.28], tgt: [-1.7, 0.68, -0.55] },
+  // monitor：屏面朝 -x（屏心 (-1.30,1.05,-1.43)），伙伴 (-2.02,·,-1.45) 正坐在
+  // 屏前——-x 侧全部机位都在伙伴身体/头角里（pi 两轮截图复核：侧后
+  // 0.45m/0.71m/颅顶上方三案全被挡）。几何上唯一干净的位：伙伴与显示器
+  // 之间的桌前 (-1.7,1.35,-1.43)——正视屏面（沿法线 +x），伙伴整体在
+  // 相机背后出画，读作「坐到桌前看屏」。
+  monitor:  { pos: [-1.7, 1.35, -1.43], tgt: [-1.3, 1.05, -1.43] },
+  // mirror：镜心 (-2.96,1.42,-0.356)（此前 tgt z=-0.55 偏了 0.19）。
+  // 拉到 1.7m：椭圆镜半高 0.59m，vFOV 半角 21° 在 1.0m 处只罩 ±0.38m——
+  // 顶底切边（pi 低危项）；1.7m 处罩 ±0.65m 全入画。
+  mirror:   { pos: [-1.26, 1.42, -0.36], tgt: [-2.9, 1.42, -0.36] },
+  // calendar：板心 (-2.97,1.92,-1.693)（此前 tgt z=-1.85 偏了 0.16）
+  calendar: { pos: [-1.95, 1.95, -1.69], tgt: [-2.9, 1.92, -1.69] },
   camera:   { pos: [-0.4, 1.55, -1.45], tgt: [-1.30, 1.32, -1.45] }, // 小相机（显示器顶）
 };
 const VIEW_CYCLE = ['default', 'desk', 'chair']; // 「视角方式」循环序
 let viewIdx = 0;
 
-/** 工具 → 机位 / 高亮对象名 / toast 文案（语义对齐界面原型第二节物件×功能表） */
+/** 工具 → 机位 / toast 文案（语义对齐界面原型第二节物件×功能表） */
 const TOOL_MAP = {
-  pc:       { view: 'monitor',  target: 'monitor',    toast: '演示占位 · 电脑屏 = 设置/配对/导入/隐私容器（内容 XQ-006 填）' },
-  config:   { view: 'monitor',  target: 'monitor',    toast: '演示占位 · 提醒阈值/静默时段在电脑屏「设置」窗' },
-  import:   { view: 'monitor',  target: 'monitor',    toast: '演示占位 · 手动导入健康数据在电脑屏「导入」窗' },
-  monitor:  { view: 'monitor',  target: 'monitor',    toast: '演示占位 · 显示器 = 前台应用时长可视化位（XQ-006）' },
-  mirror:   { view: 'mirror',   target: 'mirror',     toast: '演示占位 · 镜子 = 坐姿校准入口（UC-01/07）' },
+  pc:       { view: 'monitor',  toast: '演示占位 · 电脑屏 = 设置/配对/导入/隐私容器（内容 XQ-006 填）' },
+  config:   { view: 'monitor',  toast: '演示占位 · 提醒阈值/静默时段在电脑屏「设置」窗' },
+  import:   { view: 'monitor',  toast: '演示占位 · 手动导入健康数据在电脑屏「导入」窗' },
+  monitor:  { view: 'monitor',  toast: '演示占位 · 显示器 = 前台应用时长可视化位（XQ-006）' },
+  mirror:   { view: 'mirror',   toast: '演示占位 · 镜子 = 坐姿校准入口（UC-01/07）' },
+  // （pulse 删后 target 已是死字段：全表不再带 target）
   // 日历的 toast 不再写死：点它时读当前步数快照（见 calendarToast）
-  calendar: { view: 'calendar', target: 'calendar',   toast: null },
-  mug:      { view: 'mug',      target: 'mug',        toast: '演示占位 · 水杯 = 标记喝水（UC-03）' },
-  camera:   { view: 'camera',   target: 'web-camera', toast: '演示占位 · 小相机 = 隐私状态快捷入口（UC-10）' },
+  calendar: { view: 'calendar', toast: null },
+  mug:      { view: 'mug',      card: 'drink', toast: '水杯 · 数据卡看今日喝水，「记一杯」才记录' },
+  camera:   { view: 'camera',   toast: '演示占位 · 小相机 = 隐私状态快捷入口（UC-10）' },
 };
 
 // 直达机位：?view=calendar / desk / ... —— 截图取证与演示脚本用（工具条之外的第二个入口）
 const startView = params.get('view');
 if (startView && VIEWS[startView]) {
   viewer.flyTo(VIEWS[startView].pos, VIEWS[startView].tgt, 1);
+  relaxPolar(startView); // 特写机位俯角深于轨道上限，不同步放宽会被 update() 拍下来
+  if (startView === 'monitor') fadePartnerForMonitor(true); // 直达 monitor 与点击路径同待遇
+}
+
+// monitor 特写时伙伴淡出（pi 三验方案 A）：pi 几何证明「看全屏不碰伙伴」
+// 无解——屏 0.66×0.43 要 ≥0.56m 距离 → x≤-1.88 正好落在伙伴头里（头前沿
+// x≈-1.75）。演示桌前视角时把伙伴整体淡到 8% 再回来，material 共享所以
+// 按材质去重（traverse 会重复碰到同一材质）。
+function setPartnerFade(target) {
+  const mats = new Set();
+  partner.group.traverse((o) => {
+    if (o.isMesh && o.material) mats.add(o.material);
+  });
+  const list = [...mats];
+  if (!list.length) return;
+  // pi 终验小尾巴：transparent 只该在淡出期间为 true，恢复时还原原值，
+  // 否则伙伴材质永久进透明管线（排序/渲染代价 + 潜在视觉副作用）
+  if (target >= 1) {
+    list.forEach((m) => {
+      if (m.userData._wasTransparent !== undefined) m.transparent = m.userData._wasTransparent;
+      m.opacity = 1;
+      m.needsUpdate = true;
+    });
+  } else {
+    list.forEach((m) => {
+      if (m.userData._wasTransparent === undefined) m.userData._wasTransparent = m.transparent;
+      m.transparent = true;
+      m.opacity = target;
+      m.needsUpdate = true;
+    });
+  }
+}
+function fadePartnerForMonitor(on) {
+  setPartnerFade(on ? 0.08 : 1); // 瞬时切换（pi 终验：partnerFadeUntil 死赋值删掉，别留假注释）
 }
 
 /** 物件高亮脉冲：把组内所有带 emissive 的材质临时点暖，1100ms 后原样还原 */
@@ -362,6 +415,7 @@ async function markDrank() {
       // 本地先乐观刷新（WS 回流也带同一份，双保险），伙伴举杯动画
       drink = { count_today: resp.count_today, last_ts: Date.now() };
       renderCalendarDrink();
+      hud.setDrinkCard(normalizeDrink(drink)); // 数据卡若开着就地刷新
       partner.setState('drinking');
       setTimeout(() => partner.setState(lastPoseState), 2600);
       hud.showToast(resp.deduped
@@ -378,9 +432,58 @@ async function markDrank() {
 }
 
 /** 挂历卡面喝水行：count_today>0 才画，没数据不占位（A-04 同款纪律） */
+/**
+ * count_today 的「今日」口径校验：last_ts 还停在昨天 = 服务端已跨零点归零，
+ * 但 WS 只在喝水时广播、不会主动推 drink=0——按 0 杯展示，别让昨天的
+ * 4 杯留过午夜（pi 复核低危项）。后端不支持 drink（无 last_ts）时原样透传。
+ */
 function renderCalendarDrink() {
-  hud.setDrink(drink);
-  calendarFace.setDrink(drink);
+  const d = normalizeDrink(drink);
+  hud.setDrink(d);
+  calendarFace.setDrink(d);
+  updateMugWater(d);
+}
+
+/**
+ * 杯中水位承载当日次数（原型场景 4「杯中水位表示今日喝了几杯」）：
+ * 0 杯空杯、每杯 +1/4，4 杯满。drink 为 null（后端未连接/未实现）时
+ * 保持建模初值，不假装空杯也不假装满杯（A-04：不造假数据）。
+ * 水柱 local y ∈ [0.005, 0.063]（room.js buildMug，组内未缩放前）。
+ */
+function updateMugWater(d) {
+  const water = scene.getObjectByName('mug-water');
+  const surface = scene.getObjectByName('mug-surface');
+  if (!water || !surface) return;
+  const n = d && Number(d.count_today);
+  if (!Number.isFinite(n)) return; // 未连接：藏水（空杯 = 不对今日杯数做任何主张）
+  // （跨零点归零由 normalizeDrink 统一处理，这里只信传进来的口径）
+  const full = n <= 0;
+  water.visible = surface.visible = !full;
+  if (full) return;
+  const f = Math.min(n / 4, 1);
+  water.scale.y = f;
+  water.position.y = 0.005 + (0.058 * f) / 2; // 底面钉在 0.005，液面随 f 升
+  surface.position.y = 0.005 + 0.058 * f + 0.0002;
+}
+
+// 工具条/点物件共用的极角放宽：特写机位俯角可能深于轨道上限 minPolarAngle
+// 1.115（水杯要 55° 俯角才看得到杯内液面）。落地时放宽、拉远时恢复。
+// 12-15 pi 三验抓的单位 bug：atan2 返回的是弧度，minPolarAngle 也是弧度，
+// 之前「90 - pitch」按度算永远落 88~90° → min(1.115, ·) 恒取 1.115，函数成
+// no-op（?view=mug 实测被轨道拍回）。极角 = π/2 − 仰角，直接弧度相减。
+function relaxPolar(view) {
+  if (FLAGS.free) return; // ?free=1 极角已全开（0.01），别再覆盖——与 minDistance 同坑
+  const v = VIEWS[view];
+  const dxz = Math.hypot(v.pos[0] - v.tgt[0], v.pos[2] - v.tgt[2]);
+  const elevation = Math.atan2(v.pos[1] - v.tgt[1], dxz); // 仰角，弧度
+  const needed = Math.PI / 2 - elevation - 0.01;
+  // 只放宽不收紧：低仰角机位（desk/chair）算出的 needed 比轨道默认更严，
+  // 那不是本函数的职责——取 min 保证 minPolarAngle 只会变松。
+  viewer.controls.minPolarAngle = Math.min(1.115, Math.max(0.01, needed));
+}
+function restorePolar() {
+  if (FLAGS.free) return;
+  viewer.controls.minPolarAngle = 1.115; // 与 viewer.js 构造值一致（天花板线）
 }
 
 function handleTool(tool) {
@@ -390,19 +493,19 @@ function handleTool(tool) {
   }
   if (tool === 'view') {
     viewIdx = (viewIdx + 1) % VIEW_CYCLE.length;
-    const v = VIEWS[VIEW_CYCLE[viewIdx]];
-    viewer.flyTo(v.pos, v.tgt);
-    currentView = VIEW_CYCLE[viewIdx]; // 与点物件/拉远共用同一份机位跟踪
+    // 统一走 goView：pi 终验抓的漏网——手改 currentView 绕过淡出管理，
+    // monitor→「视角方式」回房间后残留一只 8% 半透明怪兽
+    goView(VIEW_CYCLE[viewIdx]);
     hud.showToast(`视角方式 → ${VIEW_CYCLE[viewIdx]}`);
     return;
   }
   const m = TOOL_MAP[tool];
   if (!m) return;
-  const v = VIEWS[m.view];
-  viewer.flyTo(v.pos, v.tgt);
-  currentView = m.view;
-  // 飞行约 850ms 后镜头到位，此时点亮目标物件
-  setTimeout(() => pulse(m.target), 850);
+  goView(m.view); // 统一走 goView：relaxPolar / monitor 伙伴淡出 / currentView 一处管
+  if (m.card) {
+    hud.showCard(m.card);
+    if (m.card === 'drink') hud.setDrinkCard(normalizeDrink(drink));
+  }
   hud.showToast(tool === 'calendar' ? calendarToast() : m.toast);
 }
 
@@ -457,7 +560,6 @@ renderer.setAnimationLoop((timestamp) => {
   partner.update(dt);
   viewer.update();
   daylight.apply(currentDayMinutes());
-  screenPanel.update();
   hideFacingWalls();
   if (clockGroup) {
     const remain = clockShakeUntil - performance.now();
@@ -495,16 +597,20 @@ if (params.get('studio') === '1') {
 // ============================================================
 // 物件点击交互（界面原型原则二「入口 = 物件」；导航 = 镜头推近/拉远）
 // ============================================================
-const screenPanel = createScreenPanel({ camera: viewer.camera, renderer });
-const screenMesh = room.getObjectByName(NAME.screen);
+// 电脑屏浮窗（用户定稿：不再把内容投影贴到屏幕 mesh 上——点击后镜头见屏
+// 正面，内容用带电脑边框的浮窗承载；屏幕 mesh 本身只作 3D 里的「亮屏」）
+const screenPanel = createScreenPanel({ onClose: () => fadePartnerForMonitor(false) });
 
-/** 物件 → 动作：推近机位 + 高亮 + 浮卡/屏内窗/提示（对齐界面原型 §二 物件×功能表） */
+/** 物件 → 动作：推近机位 + 浮卡/浮窗/提示（对齐界面原型 §二 物件×功能表）。
+ *  点水杯只推近 + 出数据卡，「记一杯」是卡内显式动作——点击≠记录
+ *  （点水杯可能只想看今日数据）。 */
 const PICK_ACTIONS = {
-  mug: { view: 'mug', target: 'mug', action: 'drink' },
-  monitor: { view: 'monitor', target: 'monitor', panel: 'computer' },
-  calendar: { view: 'calendar', target: 'calendar', toast: 'calendar' },
-  mirror: { view: 'mirror', target: 'mirror', card: 'calibrate' },
-  'web-camera': { view: 'camera', target: 'web-camera', card: 'privacy' },
+  mug: { view: 'mug', card: 'drink' },
+  monitor: { view: 'monitor', panel: 'computer' },
+  calendar: { view: 'calendar', toast: 'calendar' },
+  mirror: { view: 'mirror', card: 'calibrate' },
+  'web-camera': { view: 'camera', card: 'privacy' },
+  // （pulse 删后 target 已是死字段：全表不再带 target）
 };
 
 /** 当前机位名；工具条 / 点物件 / 拉远 都经 goView 更新（空白点击据此判断要不要拉远） */
@@ -514,6 +620,10 @@ function goView(name) {
   const v = VIEWS[name];
   if (!v) return;
   viewer.flyTo(v.pos, v.tgt);
+  if (name === 'default') restorePolar(); // 拉远：恢复天花板线极角口径
+  else relaxPolar(name);
+  if (name === 'monitor') fadePartnerForMonitor(true); // 工具条/视角循环进 monitor 同样淡出
+  else fadePartnerForMonitor(false);
   currentView = name;
 }
 
@@ -558,21 +668,18 @@ createInteract(canvas, {
       return;
     }
     if (action.view) goView(action.view);
-    if (action.action === 'drink') markDrank();
     if (action.panel === 'computer') {
-      screenPanel.open(screenMesh);
+      fadePartnerForMonitor(true); // 桌前正视位相机在伙伴头侧，特写期间淡出（pi 三验方案 A）
+      screenPanel.open();
     } else if (action.card) {
       hud.showCard(action.card);
       if (action.card === 'calibrate') refreshCalibrateState();
+      if (action.card === 'drink') hud.setDrinkCard(normalizeDrink(drink));
     }
     // 日历 toast 不走 action.toast（那里是 null 占位）：按物件名直接念快照——
     // 12-15 pi 审核：判 action.toast==='calendar' 恒 false，点日历不出 toast
     if (name === 'calendar') hud.showToast(calendarToast());
     else if (action.toast) hud.showToast(action.toast);
-    // 物件高亮脉冲在镜头到位后点亮（与工具条 handleTool 同款节奏）
-    if (action.target) {
-      setTimeout(() => pulse(action.target), 850);
-    }
   },
   onBlank() {
     if (currentView !== 'default') pullBack();

@@ -302,7 +302,7 @@ function buildChair() {
 function buildMonitor() {
   const group = new THREE.Group();
   group.name = NAME.monitor;
-  group.position.set(-1.3, 0.62, -1.45);
+  group.position.set(-1.3, 0.609, -1.45); // 底座落在桌面顶面 0.609（此前悬空 1.1cm）
   group.rotation.set(0, -1.571, 0);
   group.scale.setScalar(1.2);
 
@@ -358,7 +358,7 @@ function buildMonitor() {
 function buildKeyboard() {
   const group = new THREE.Group();
   group.name = NAME.keyboard;
-  group.position.set(-1.65, 0.649, -1.45);
+  group.position.set(-1.65, 0.619, -1.45); // 键盘底 = 组原点-0.01，落在桌面 0.609
   group.rotation.set(0, -1.571, 0);
   const base = roundedBox(0.42, 0.02, 0.14, 0.008, clay(0x6f7378, { roughness: 0.75 }));
   base.name = 'keyboard-base';
@@ -379,7 +379,7 @@ function buildKeyboard() {
 function buildMouse() {
   const mouse = roundedBox(0.06, 0.035, 0.1, 0.026, clay(0x6f7378, { roughness: 0.7 }));
   mouse.name = NAME.mouse;
-  mouse.position.set(-1.65, 0.636, -0.999);
+  mouse.position.set(-1.65, 0.627, -0.999); // 鼠标底 = 组 y-0.0175，落在桌面 0.609
   mouse.rotation.set(0, -1.771, 0);
   mouse.castShadow = true;
   return mouse;
@@ -533,7 +533,9 @@ function buildClock() {
 function buildPlant() {
   const group = new THREE.Group();
   group.name = NAME.plant;
-  group.position.set(-1.508, 0.611, 0.026);
+  // 摆位以场景定稿为准（2026-12-15 用户拍板恢复）：矮柜顶 y=0.62、柜面中心
+  // z=0.026。（原型文档写的「盆栽在桌面」不采用。）
+  group.position.set(-1.508, 0.62, 0.026); // 盆沿底=组y+0.10，坐实柜顶 0.62（pi：0.611 沉 9mm）
 
   // 梯形盆 + 盆沿
   const potMat = clay(0xe8e6e0, { roughness: 0.85 });
@@ -597,81 +599,100 @@ function buildPlant() {
 }
 
 // ============================================================
-// 水杯（在矮柜上）
+// 水杯（桌面左前角）——盆栽占着矮柜顶（场景定稿），杯子落桌面南端：
+// 桌面顶面 y=0.609，x=-1.7、z=-0.55 在桌板 footprint（x∈[-1.85,-1.15]、
+// z∈[-2.53,-0.43]）内，避开鼠标（z∈[-1.05,-0.95]）。
+// 此前 z=-0.651 悬空在桌与柜之间的半空（两件家具都盖不到）。
 // ============================================================
 
 function buildMug() {
   const group = new THREE.Group();
   group.name = NAME.mug;
-  group.position.set(-1.5, 0.62, -0.651);
+  group.position.set(-1.7, 0.609, -0.55);
   group.scale.setScalar(1.4);
 
-  const whiteMat = clay(PALETTE.white, { roughness: 0.55 });
+  // 2026-12-15 用户定稿：陶瓷杯 → 玻璃杯。白瓷不透明壁是水位读数的根因
+  // 遮挡（视线被内壁挡住，pi 复核 58° 俯角仍只见白壁）；玻璃壁透水柱，
+  // 侧面也能读水位。玻璃 = 低不透明度 + 低粗糙 + depthWrite:false
+  // （透明壳不写深度，避免和水体抢深度），renderOrder 晚于水体做混合。
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0xdfeef2, roughness: 0.08, metalness: 0,
+    transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false,
+  });
 
   const body = new THREE.Mesh(
     new THREE.CylinderGeometry(0.04, 0.035, 0.1, 18, 1, true),
-    whiteMat
+    glassMat
   );
   body.name = 'mug-body';
   body.position.y = 0.05;
-  body.material.side = THREE.DoubleSide;
-  body.castShadow = true;
+  body.renderOrder = 3;
+  body.castShadow = false; // pi 三验：透明壳投实影，桌面上出现一坨假杯影
   group.add(body);
 
-  const bottom = new THREE.Mesh(new THREE.CircleGeometry(0.035, 18), whiteMat);
+  // pi 终验：杯底与玻璃壳共用 glassMat（transparent+DoubleSide+depthWrite:false）
+  // 时俯视出扇形伪影。杯底单独用不透明瓷白厚底（FrontSide + depthWrite:true），
+  // 玻璃杯底常有磨砂厚底，视觉也成立。
+  const bottomMat = new THREE.MeshStandardMaterial({ color: 0xf3f6f8, roughness: 0.6, metalness: 0 });
+  const bottom = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.008, 18), bottomMat);
   bottom.name = 'mug-bottom';
-  bottom.rotation.x = -Math.PI / 2;
+  bottom.position.y = 0.004;
+  bottom.castShadow = false;
   group.add(bottom);
 
+  // pi 复核（PR#20）：淡蓝在白杯+暖光下读作近白。加深 + emissive——
+  // 液面在杯内深处、主光进不去，不吃光照的自发光才读得出「这是水」。
+  // 初始隐藏：没拿到后端 drink 事实前不对杯数做主张（A-04），
+  // main.js updateMugWater 拿到数据才显示。
   const water = new THREE.Mesh(
     new THREE.CylinderGeometry(0.034, 0.032, 0.058, 18),
     new THREE.MeshStandardMaterial({
-      color: 0x8db9d6, roughness: 0.15, metalness: 0, transparent: true, opacity: 0.85,
+      color: 0x3f7fb5, roughness: 0.12, metalness: 0, transparent: true, opacity: 0.88,
+      emissive: 0x1d4f7a, emissiveIntensity: 0.4,
     })
   );
   water.name = 'mug-water';
   water.position.y = 0.034;
+  water.renderOrder = 1; // 水体先画并写深度，玻璃壳后画罩在外面
+  water.visible = false;
   group.add(water);
 
-  // 杯口厚沿：给杯口一个明确的陶瓷边（XQ-016）
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.0035, 8, 20), whiteMat);
+  // 杯口厚沿：玻璃杯的透明厚边（XQ-016 结构保留）
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.0035, 8, 20), glassMat);
   rim.name = 'mug-rim';
   rim.rotation.x = Math.PI / 2;
   rim.position.y = 0.1;
+  rim.renderOrder = 3;
   rim.castShadow = true;
   group.add(rim);
 
-  // 杯口内壁：顶半径 0.0365 小于杯体顶半径 0.04，形成第二层内表面，
-  // 法线不同有独立 shading，读作杯壁厚度与内部凹陷（XQ-016）；
-  // whiteMat 已被 body.material.side = DoubleSide 改过，本 mesh 继承双面
-  const innerWall = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.0365, 0.0345, 0.04, 18, 1, true),
-    whiteMat
-  );
-  innerWall.name = 'mug-inner-wall';
-  innerWall.position.y = 0.08;
-  group.add(innerWall);
+  // 陶瓷版的第二层内壁（XQ-016）随玻璃化移除：玻璃单层壁，双层透明壳
+  // 叠在一起只产生深度排序噪声，不读出「壁厚」。
 
   // 液面：水面圆盘置于水柱 cap（y=0.063）上方 0.2mm，更亮更实（XQ-016）
   const surface = new THREE.Mesh(
     new THREE.CircleGeometry(0.0335, 20),
     new THREE.MeshStandardMaterial({
-      color: 0x8ec2e6, roughness: 0.12, metalness: 0, transparent: true, opacity: 0.95,
+      color: 0x5b9fce, roughness: 0.08, metalness: 0, transparent: true, opacity: 0.95,
+      emissive: 0x2a6a9a, emissiveIntensity: 0.4,
     })
   );
   surface.name = 'mug-surface';
   surface.rotation.x = -Math.PI / 2;
   surface.position.y = 0.0632;
+  surface.renderOrder = 2;
+  surface.visible = false;
   group.add(surface);
 
   // XQ-019 把手重修：旧版 rotation.y=π/2 把环面转进 YZ 平面（与杯壁相切竖直），
   // 环心 x=0.046 又超出杯壁最大半径 0.04 —— 整个环悬空浮在杯外、两端不沾杯身。
   // 新版：环面回 XY 竖直平面（径向-竖直），半圆弧开口朝 −x 贴杯，
   // 环心 x=0.036 让两端管口埋进杯壁（该高度壁半径 0.0362~0.0397），凸出杯壁约 0.031。
-  const handle = new THREE.Mesh(new THREE.TorusGeometry(0.028, 0.007, 8, 20, Math.PI), whiteMat);
+  const handle = new THREE.Mesh(new THREE.TorusGeometry(0.028, 0.007, 8, 20, Math.PI), glassMat);
   handle.name = 'mug-handle';
   handle.position.set(0.036, 0.053, 0);
   handle.rotation.z = -Math.PI / 2;
+  handle.renderOrder = 3;
   handle.castShadow = true;
   group.add(handle);
 
