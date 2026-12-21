@@ -53,12 +53,14 @@ class ReminderEngine(threading.Thread):
     """喝水/起身提醒轮询线程（daemon）。"""
 
     def __init__(self, cfg: Config, hub: Hub, drinks: DrinkIngest,
-                 poll_sec: float = 5.0) -> None:
+                 poll_sec: float = 5.0, *, timed_breaks: bool = False) -> None:
         super().__init__(daemon=True, name="xiaoqi-reminder")
         self.cfg = cfg
         self.hub = hub
         self.drinks = drinks
         self.poll_sec = poll_sec
+        self.timed_breaks = timed_breaks
+        self._break_start: float | None = None
         self._stop_event = threading.Event()
         self._water_reminded = False     # 本轮（上次重置以来）已提醒过喝水
         self._standup_reminded = False
@@ -114,7 +116,18 @@ class ReminderEngine(threading.Thread):
             self._water_reminded = True
             out.append({"kind": "water", "quiet": quiet,
                         "interval_min": round(self.cfg.water_sec / 60)})
-        if not self._standup_reminded and self._standup_due(pose_state):
+        # 真机仅有离散抽检。只按房间连接时间提醒，不写入坐姿账本。
+        if self.timed_breaks:
+            now = time.monotonic()
+            if not self.hub.client_count:
+                self._break_start = None
+            elif self._break_start is None:
+                self._break_start = now
+            elif now - self._break_start >= self.cfg.standup_sec:
+                self._break_start = now
+                out.append({"kind": "standup", "quiet": quiet, "basis": "timer",
+                            "interval_min": round(self.cfg.standup_sec / 60)})
+        elif not self._standup_reminded and self._standup_due(pose_state):
             self._standup_reminded = True
             out.append({"kind": "standup", "quiet": quiet,
                         "interval_min": round(self.cfg.standup_sec / 60)})
@@ -140,12 +153,7 @@ class ReminderEngine(threading.Thread):
                     # 12-15 pi 二轮 M2：不再塞冗余 "reminder" 子对象——hub 快照
                     # 会收 key，触发后新连接的 hello 带 reminder（帧级字段不该
                     # 进快照）。顶层 kind/quiet/interval_min 已是完整信息。
-                    self.hub.publish_threadsafe({
-                        "type": "reminder",
-                        "kind": ev["kind"],
-                        "quiet": ev["quiet"],
-                        "interval_min": ev["interval_min"],
-                    })
+                    self.hub.publish_threadsafe({"type": "reminder", **ev})
                     log.info("提醒触发：%s（quiet=%s）", ev["kind"], ev["quiet"])
             except Exception:
                 log.exception("提醒引擎轮询失败")

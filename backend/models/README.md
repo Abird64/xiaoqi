@@ -75,3 +75,5 @@ LW 权重 88 MB、torch CPU 版约 200 MB，即使上了 LFS，clone 时的拉�
 
 > 如果后续确实需要一键部署，建议做成 `scripts/setup_pose_lw.ps1` 自动下载 + 校验哈希，
 > 而不是把二进制塞进 Git。
+
+默认的 LW 仓库目录不存在时，小栖还会查找与项目同级的 `xiaoqi-model/lw_pose`。自定义 `sitting.lw_repo` 不受此兼容路径影响。

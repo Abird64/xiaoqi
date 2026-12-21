@@ -36,6 +36,7 @@ class Config:
     token: str = ""
     dedup_window_sec: int = 60
     stale_sec: int = 900
+    step_goal: int = 6000
     # ---- 坐姿抽检（2026-11-16：定期拍摄替代实时监测；模型换 Lightweight OpenPose）----
     # 默认关闭：抽检会**独占摄像头并停掉实时链**，干净的 clone 里没有模型权重，
     # 默认开启只会让每次启动都刷一条 ERROR。开发机在 config.yaml 里显式开。
@@ -134,6 +135,11 @@ def load_config(path: str | Path | None = None) -> Config:
         if not p.is_absolute():
             # 相对 backend/ 解析，和 storage.path / frontend.dist 保持同一口径
             p = (BACKEND_DIR / p).resolve()
+        # 兼容课程组的模型仓布局。只在默认仓库不存在时尝试，始终尊重自定义路径。
+        if repo == "../../lightweight-human-pose-estimation.pytorch" and not p.exists():
+            bundled = BACKEND_DIR.parent.parent / "xiaoqi-model" / "lw_pose"
+            if bundled.is_dir():
+                p = bundled
         c.sitting_lw_repo = str(p)
     c.sitting_lw_checkpoint = str(_dig(raw, "sitting", "lw_checkpoint",
                                        default=c.sitting_lw_checkpoint))

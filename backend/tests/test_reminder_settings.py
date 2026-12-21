@@ -242,7 +242,7 @@ def test_settings_restart_and_partial_update(tmp_path):
     cfg.standup_sec = 2400
     with TestClient(app) as c:
         settings = c.get("/api/settings").json()["settings"]
-        assert settings == {"drink_interval_min": 47, "standup_interval_min": 40,
+        assert settings == {"step_goal": 6000, "drink_interval_min": 47, "standup_interval_min": 40,
                             "posture_debounce_sec": 2.5, "standup_reset_sec": 80,
                             "quiet_hours": hours, "camera_enabled": False}
         assert not c.post("/api/settings", json={"quiet_hours": None}).json()["pending_restart"]
@@ -262,3 +262,46 @@ def test_settings_failed_write_keeps_runtime_config(tmp_path, monkeypatch):
         monkeypatch.setattr(app.state.store, "save_preferences", fail)
         assert c.post("/api/settings", json={"drink_interval_min": 7}).status_code == 503
         assert cfg.water_sec == 1800
+
+
+def test_goal_survives_restart_and_hello_matches_health(tmp_path):
+    app, _ = _app(tmp_path)
+    with TestClient(app) as client:
+        for invalid in [0, True, 1234.5, 100001]:
+            assert client.post("/api/settings", json={"step_goal": invalid}).status_code == 400
+        assert client.post("/api/settings", json={"step_goal": 7500}).is_success
+    app, _ = _app(tmp_path)
+    with TestClient(app) as client:
+        assert client.get("/api/settings").json()["settings"]["step_goal"] == 7500
+        with client.websocket_connect("/ws") as ws:
+            hello = ws.receive_json()
+            assert hello["step_goal"] == 7500
+            assert hello["pose_source"] == client.get("/api/health").json()["pose_source"] == "sim"
+
+
+def test_break_timer_is_independent_of_checks_and_resets_without_clients(monkeypatch):
+    cfg, eng = _engine(standup_min=1)
+    eng.timed_breaks = True
+    clock = [0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    clients = []
+    monkeypatch.setattr(Hub, "client_count", property(lambda _: len(clients)))
+    assert not eng.evaluate(None)
+    clients.append(1)
+    clock[0] = 100
+    assert not eng.evaluate(None)
+    clock[0] = 159
+    assert not eng.evaluate(None)
+    clock[0] = 160
+    assert eng.evaluate(None) == [{"kind":"standup", "basis":"timer",
+                                  "quiet":False, "interval_min":1}]
+    clock[0] = 161
+    assert not eng.evaluate(None)
+    clients.clear()
+    clock[0] = 225
+    assert not eng.evaluate(None)
+    clients.append(1)
+    assert not eng.evaluate(None)
+    cfg.standup_sec = 120
+    clock[0] = 345
+    assert eng.evaluate(None)[0]["basis"] == "timer"

@@ -75,3 +75,17 @@ def test_phone_state_frame_still_written():
         kinds = [r[0] for r in store._conn.execute("SELECT kind FROM events").fetchall()]
     store.close()
     assert "state" in kinds and "phone" in kinds   # 两行都在 = B1 修复成立
+
+
+def test_restart_restores_phone_without_replaying_event(tmp_path):
+    cfg = Config(token=secrets.token_urlsafe(8), db_path=tmp_path / "restore.db")
+    with TestClient(create_app(cfg, sim=True)) as c:
+        r = c.post("/api/ingest/health", headers={"X-Xiaoqi-Token": cfg.token},
+                   json={"device_id": "phone", "steps": 6320})
+        assert r.is_success
+        original = c.get("/api/state").json()["phone"]
+    with TestClient(create_app(cfg, sim=True)) as c:
+        assert c.get("/api/state").json()["phone"] == original
+        with c.websocket_connect("/ws") as ws:
+            assert ws.receive_json()["phone"] == original
+        assert len(c.get("/api/history?kind=phone").json()["samples"]) == 1

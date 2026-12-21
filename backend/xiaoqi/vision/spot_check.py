@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import logging
+from concurrent.futures import Future
 import threading
 import time
 
@@ -48,6 +49,10 @@ class SpotCheckThread(threading.Thread):
 
         self._stop_event = threading.Event()
         self._wake = threading.Event()
+        self._check_requested = threading.Event()
+        self._preview_lock = threading.Lock()
+        self._preview_owner = None
+        self._preview_request = None
         self._cap = None
         self._next_ts: int | None = None
         # 连续"画面里没有人"的轮数：单轮记 unknown，连续两轮才算真的离开
@@ -76,7 +81,70 @@ class SpotCheckThread(threading.Thread):
 
     def trigger(self) -> None:
         """手动立即抽检一次（接口 /api/sitting/check 用）。"""
+        self._check_requested.set()
         self._wake.set()
+
+    # 相机只在抽检线程中使用。预览按浏览器请求取一帧，不排队、不进 Hub 和数据库。
+    def start_preview(self, owner: object) -> bool:
+        with self._preview_lock:
+            if self._preview_owner is not None or not self.is_alive():
+                return False
+            self._preview_owner = owner
+        return True
+
+    def preview_frame(self, owner: object) -> Future:
+        with self._preview_lock:
+            if self._preview_owner is not owner or self._preview_request is not None:
+                raise RuntimeError("预览已关闭或仍有未完成的请求")
+            request = Future()
+            self._preview_request = request
+        self._wake.set()
+        return request
+
+    def end_preview(self, owner: object) -> None:
+        with self._preview_lock:
+            if self._preview_owner is not owner:
+                return
+            self._preview_owner = None
+            if self._preview_request is not None:
+                self._preview_request.cancel()
+                self._preview_request = None
+        self._wake.set()
+
+    def _preview_active(self):
+        with self._preview_lock:
+            return self._preview_owner is not None
+
+    def _serve_preview(self):
+        with self._preview_lock:
+            request, self._preview_request = self._preview_request, None
+        if request is None or not request.set_running_or_notify_cancel():
+            return
+        try:
+            import cv2
+            frame, error = self._grab_frame()
+            if frame is None:
+                raise RuntimeError(error)
+            ok, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 78])
+            if not ok:
+                raise RuntimeError("预览编码失败")
+            request.set_result(jpeg.tobytes())
+        except Exception as error:
+            self._drop_camera()
+            request.set_exception(error)
+
+    def _wait_between_checks(self):
+        deadline = time.monotonic() + self.interval
+        self._next_ts = now_ms() + self.interval * 1000
+        while not self._stop_event.is_set():
+            self._wake.clear()
+            if self._check_requested.is_set() or time.monotonic() >= deadline:
+                return
+            if self._preview_active():
+                self._serve_preview()
+            else:
+                self._drop_camera()
+            self._wake.wait(max(0, deadline - time.monotonic()))
 
     # ------------------------------------------------------------------ 摄像头
     def _open_camera(self):
@@ -91,7 +159,11 @@ class SpotCheckThread(threading.Thread):
             self._cap, err = self._open_camera()
             if self._cap is None:
                 return None, err
-            for _ in range(5):
+            # 笔记本自动曝光在第 6 帧仍明显偏暗，预热至约 0.8 秒，低帧率设备按时间退出。
+            deadline = time.monotonic() + .8
+            for _ in range(24):
+                if self._stop_event.is_set() or time.monotonic() >= deadline:
+                    break
                 self._cap.read()
         ok, frame = self._cap.read()
         if not ok or frame is None:
@@ -117,7 +189,12 @@ class SpotCheckThread(threading.Thread):
             result["error"] = self.estimator.last_error or "姿态模型不可用"
             return result
 
-        frame, err = self._grab_frame()
+        # 两轮相隔一分钟。释放设备以免读到上一轮的缓冲帧，也让其它应用能使用相机。
+        try:
+            frame, err = self._grab_frame()
+        finally:
+            if not self._preview_active():
+                self._drop_camera()
         if frame is None:
             result["error"] = err
             return result
@@ -213,6 +290,7 @@ class SpotCheckThread(threading.Thread):
                  self.interval, self.camera_index)
         while not self._stop_event.is_set():
             try:
+                self._check_requested.clear()
                 result = self._run_once()
                 self.rounds += 1
                 self.latest = result
@@ -220,6 +298,9 @@ class SpotCheckThread(threading.Thread):
                 if result["error"]:
                     self.last_error = result["error"]
                     log.warning("抽检失败：%s", result["error"])
+                    if self.hub is not None:
+                        self.hub.publish_threadsafe({"type": "error", "code": "POSE_LOST",
+                                                     "message": self.last_error})
                 else:
                     self.last_error = None
                     self._publish(result)
@@ -228,10 +309,7 @@ class SpotCheckThread(threading.Thread):
                 self.last_error = "抽检线程异常，详见日志"
                 self._drop_camera()
 
-            # 等 interval，或被 trigger() 提前唤醒；next_ts 这里算才准确
-            self._next_ts = now_ms() + self.interval * 1000
-            self._wake.wait(timeout=self.interval)
-            self._wake.clear()
+            self._wait_between_checks()
 
         self._drop_camera()
         self.estimator.close()
@@ -287,7 +365,7 @@ class SpotCheckThread(threading.Thread):
             "rounds": self.rounds,
             "model_ready": self.estimator.ok,
             "classifier_ready": self.classifier.ok,
-            "camera_ready": self._cap is not None,
+            "camera_ready": bool(self.latest and self.latest.get("frame_size")),
             "last_error": self.last_error,
             "result": self.latest,
         }

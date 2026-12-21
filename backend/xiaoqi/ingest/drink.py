@@ -43,23 +43,42 @@ class DrinkIngest:
         self.last_ts: int | None = None
 
         self._store = None
+        self._details = {}
+        self._entry_devices = {}
 
     def attach_store(self, store) -> None:
         with self._lock:
             self._store = store
             self._day = _today()
-            self.count_today, self.last_ts = store.drink_snapshot(self._day)
+            self._restore(store.drink_details(self._day))
+
+    def _restore(self, snap: dict) -> None:
+        self.count_today = snap["count_today"]
+        self.last_ts = snap["last_ts"]
+        self._details = snap
+
+    def _snapshot(self) -> dict:
+        return {**self._details, "count_today": self.count_today, "last_ts": self.last_ts}
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
             self._roll_day()
-            snap = {
-                "count_today": self.count_today,
-                "last_ts": self.last_ts,
-            }
+            return self._snapshot()
+
+    def undo(self, entry: int) -> dict | None:
+        with self._lock:
+            self._roll_day()
+            snap = self._store.undo_drink(self._day, entry) if self._store else None
+            if snap is None:
+                return None
+            self._restore(snap)
+            key = self._entry_devices.pop(entry, None)
+            self._last_by_device.pop(key, None)
+        self.hub.publish_threadsafe({"type": "state", "drink": snap})
         return snap
 
-    def accept(self, ts: int | None, device_id: str | None, client_ip: str) -> dict:
+    def accept(self, ts: int | None, device_id: str | None, client_ip: str,
+               ml: int | None = None) -> dict:
         now_mono = time.monotonic()
         dev = device_id or client_ip or "unknown"
         with self._lock:
@@ -78,17 +97,20 @@ class DrinkIngest:
                     except Exception:
                         pass
                 return {"ok": True, "deduped": True,
-                        "count_today": self.count_today}
+                        "count_today": self.count_today, "drink": self._snapshot()}
             # 事务成功后再更新内存及幂等窗口，写入失败允许立即重试。
             stamp = ts or now_ms()
-            self.count_today = (self._store.record_drink(self._day, stamp)
-                                if self._store else self.count_today + 1)
-            self.last_ts = stamp
+            if self._store:
+                self._restore(self._store.record_drink(self._day, stamp, ml))
+                self._entry_devices[self._details["undo_id"]] = key
+            else:
+                self.count_today += 1
+                self.last_ts = stamp
             self._last_by_device[key] = now_mono
             if len(self._last_by_device) > self.MAX_DEVICES:
                 self._last_by_device.popitem(last=False)   # 淘汰最久未用
 
-            snap = dict(count_today=self.count_today, last_ts=self.last_ts)
+            snap = self._snapshot()
 
         self.hub.publish_threadsafe({"type": "state", "drink": snap})
         if self.on_accepted is not None:
@@ -97,12 +119,14 @@ class DrinkIngest:
             except Exception:
                 pass
         return {"ok": True, "deduped": False, "count_today": snap["count_today"],
-                "reset_reminder": True}
+                "reset_reminder": True, **({"drink": snap} if self._store else {})}
 
     def _roll_day(self) -> None:
         """跨零点开新账本（UTC+8 墙钟）。调用方须已持锁。"""
         today = _today()
         if today != self._day:
             self._day = today
+            self._details = {}
+            self._entry_devices.clear()
             self.count_today = 0
             self.last_ts = None

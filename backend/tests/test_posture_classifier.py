@@ -70,3 +70,21 @@ def test_classifier_predict_matches_direct_feature_pipeline():
     out = clf.predict(pts, 640, 480)
     assert abs(out["prob_normal"] - round(probs, 4)) < 1e-5
     clf.close()
+
+
+def test_capture_released_before_inference_even_on_failure():
+    from types import SimpleNamespace
+    from xiaoqi.vision.spot_check import SpotCheckThread
+
+    spot = SpotCheckThread.__new__(SpotCheckThread)
+    spot.estimator = SimpleNamespace(ok=True)
+    released = []
+    spot._cap = SimpleNamespace(release=lambda: released.append(True))
+    spot._preview_active = lambda: False
+    spot._grab_frame = lambda: (None, "取帧失败")
+    assert spot._run_once()["error"] == "取帧失败"
+    assert spot._cap is None and released == [True]
+    spot.latest = {"ts": 1, "frame_size": [640, 480]}
+    spot.classifier = SimpleNamespace(ok=True)
+    spot.interval, spot._next_ts, spot.rounds, spot.last_error = 60, None, 1, None
+    assert spot.snapshot()["camera_ready"]
