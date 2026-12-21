@@ -56,12 +56,13 @@ export function describePhone(phone, { now = Date.now(), connected = true, stale
   const updatedTs = toMs(phone && phone.updated_ts);
   const age = steps !== null && updatedTs !== null ? Math.max(0, now - updatedTs) : null;
 
-  if (steps === null) {
+  const day = ms => Math.floor((ms + 8 * 3600000) / 86400000);
+  if (steps === null || (updatedTs !== null && day(updatedTs) < day(now))) {
     return {
       state: 'none',
       value: '',
       unit: '',
-      note: connected ? '等待手机同步' : '未连接数据源',
+      note: connected ? '等待手机同步' : '尚未连接',
       tone: 'idle',
       steps: null,
       updatedTs: null,

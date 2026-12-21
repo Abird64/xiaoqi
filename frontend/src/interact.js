@@ -30,10 +30,14 @@ function collectPickTargets(scene) {
   return targets;
 }
 
-export function createInteract(canvas, { camera, scene, onPick, onBlank } = {}) {
+export function createInteract(canvas, { camera, scene, onPick, onBlank, canPet } = {}) {
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
   let targets = collectPickTargets(scene);
+  // 只对头部包围球求交，不遍历所有羽毛网格。
+  const head = scene.getObjectByName('owl-head');
+  const sphere = new THREE.Sphere();
+  const contact = new THREE.Vector3();
   let downX = 0;
   let downY = 0;
   let lastHover = 0;
@@ -46,6 +50,12 @@ export function createInteract(canvas, { camera, scene, onPick, onBlank } = {}) 
     pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(pointer, camera);
     const hits = raycaster.intersectObjects(targets, true);
+    if (head && canPet?.()) {
+      sphere.center.setFromMatrixPosition(head.matrixWorld);
+      sphere.radius = .26 * head.matrixWorld.getMaxScaleOnAxis();
+      if (raycaster.ray.intersectSphere(sphere, contact) &&
+          (!hits.length || contact.distanceTo(raycaster.ray.origin) < hits[0].distance)) return 'owl';
+    }
     for (const hit of hits) {
       let o = hit.object;
       while (o) {
@@ -56,7 +66,14 @@ export function createInteract(canvas, { camera, scene, onPick, onBlank } = {}) 
     return null;
   }
 
+  const hint = document.createElement('span');
+  hint.className = 'room-hint';
+  hint.hidden = true;
+  document.body.appendChild(hint);
+  const labels = {owl:'小栖 · 摸摸头', mug:'水杯 · 记一杯', monitor:'电脑 · 小结与设置', mirror:'镜子 · 坐姿抽检', calendar:'挂历 · 今日记录'};
+  canvas.addEventListener('pointerleave', () => { hint.hidden=true; });
   canvas.addEventListener('pointerdown', (e) => {
+    hint.hidden = true;
     downX = e.clientX;
     downY = e.clientY;
   });
@@ -77,7 +94,14 @@ export function createInteract(canvas, { camera, scene, onPick, onBlank } = {}) 
     const now = performance.now();
     if (now - lastHover < 80) return;
     lastHover = now;
-    canvas.style.cursor = pickAt(e.clientX, e.clientY) ? 'pointer' : '';
+    const name = pickAt(e.clientX,e.clientY);
+    canvas.style.cursor = name ? 'pointer' : '';
+    hint.hidden = !name || e.buttons !== 0 || e.pointerType==='touch';
+    if (!hint.hidden) {
+      if (hint.textContent !== labels[name]) hint.textContent=labels[name];
+      hint.style.left=Math.min(e.clientX+16,innerWidth-hint.offsetWidth-10)+'px';
+      hint.style.top=Math.max(8,e.clientY-42)+'px';
+    }
   });
 
   return { pickAt };

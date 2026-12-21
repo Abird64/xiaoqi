@@ -1,9 +1,12 @@
+import { parseCup, volumeText } from './cup.js';
+import { mirrorTip } from './mirror-guide.js';
+import { createMirror } from "./mirror.js";
 /**
  * 平视信息层（HUD）—— XQ-009 重设计，对齐组长参考图截图
  * owner: A（张鹏）
  *
  * 结构（照参考图截图）：
- *   - 左上：演示工具条 10 钮（视角方式/电脑设置/配置/导入/隐形/镜子/日历/水杯/监视/相机）
+ *   - 左上：演示工具条 13 钮（视角方式/电脑设置/配置/导入/隐形/镜子/日历/水杯/监视/隐私/退出）
  *   - 左下：今日步数卡（XQ-006 手机同步）+ 坐姿抽检行（XQ-012）+ 伙伴动作卡
  *   - 右上：FPS（M3-6 取证用，小且淡）
  *   - 底部中间：toast（演示占位提示，1.6s 自灭）
@@ -18,12 +21,12 @@ import { actions, describeCheck } from './partner-status.js';
 
 /** 演示工具条（文案与参考图截图逐字一致） */
 const TOOLS = [
-  ['view', '视角方式'], ['pc', '电脑设置'], ['config', '配置'], ['import', '导入'],
-  ['stealth', '隐形'], ['mirror', '镜子'], ['calendar', '日历'], ['mug', '水杯'],
-  ['monitor', '监视'], ['camera', '隐私'],
+  ['view', '视角方式'], ['demo', '演示'], ['pc', '电脑设置'], ['config', '配置'], ['import', '导入'],
+  ['stealth', '隐形'], ['mirror', '镜子'], ['calendar', '日历'], ['plant', '盆栽'], ['mug', '水杯'],
+  ['monitor', '监视'], ['camera', '隐私'], ['quit', '退出'],
 ];
 
-export function createHud({ onTool, onCalibrate, onDrink, initialState = 'upright', showToolbar = true } = {}) {
+export function createHud({ onTool, onSound, onCalibrate, onDrink, initialState = 'upright', showToolbar = true } = {}) {
   const root = document.createElement('div');
   root.className = 'hud';
 
@@ -39,6 +42,8 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
           <path fill="#93a66c" d="M13 18Q11 4 22 3q1 12-9 15"/>
         </svg>
         <strong>小栖</strong>
+        <button type="button" class="room-option" data-guide>导览</button>
+        <button type="button" class="room-option" data-sound aria-pressed="false">音效</button>
         <span data-hud="connection">未连接</span>
         <button type="button" class="hud-privacy" aria-label="隐私说明" title="隐私说明">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -49,6 +54,7 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
       </header>
       <div class="hud-steps" data-hud="steps" data-tone="idle">
         <span class="hud-steps-label">今日步数</span>
+        <button type="button" class="plant-link" aria-label="查看步数盆栽">看盆栽 ↗</button>
         <span class="hud-steps-row">
           <span class="hud-steps-value" data-hud="steps-value">无数据</span>
           <span class="hud-steps-unit" data-hud="steps-unit"></span>
@@ -76,28 +82,36 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
       <header>隐私说明</header>
       <button type="button" class="hud-privacy-close" aria-label="关闭隐私说明">×</button>
       <ul>
-        <li>摄像头画面：<b>不落盘 · 不上传</b></li>
-        <li>姿态：仅关键点数值，不存图像</li>
-        <li>前台应用：仅名称 + 使用时长</li>
+        <li>摄像头画面：<b>不保存 · 不上传</b></li>
+        <li>坐姿：只保存测量数据和抽检结果</li>
+        <li>前台应用：当前未采集</li>
       </ul>
-      <p class="hud-card-note">明细在电脑屏 ·「隐私」标签（点显示器）</p>
+      <p class="hud-card-note">电脑屏「隐私」标签（点显示器）可看明细</p>
     </div>
     <div class="hud-card" data-hud="card-calibrate" hidden>
-      <header>镜子 · 坐姿校准</header>
-      <p class="hud-card-state" data-hud="calibrate-state">读取校准状态…</p>
+      <header>镜子 · 坐姿抽检</header>
+      <p class="hud-card-note">① 打开预览　② 头肩入镜、面部朝光　③ 看首次抽检结果</p>
+      <img class="mirror-feed" alt="本机摄像头镜像预览" hidden>
+      <div data-preview-note role="status"></div>
+      <button type="button" class="hud-card-btn" data-preview disabled>打开摄像头</button>
+      <p data-hud="mirror-result">等待首次抽检</p>
+      <p data-mirror-tip role="status" hidden></p>
+      <p class="hud-card-state" data-hud="calibrate-state">读取设备状态…</p>
       <div class="hud-card-actions">
-        <button type="button" class="hud-card-btn" data-hud="calibrate-btn">重新校准</button>
+        <button type="button" class="hud-card-btn" data-hud="calibrate-btn" disabled>立即抽检</button>
         <button type="button" class="hud-card-btn hud-card-btn-ghost" data-hud="card-close">关闭</button>
       </div>
-      <p class="hud-card-note">重置后保持端坐，系统将重新采样基准</p>
+      <p class="hud-card-note">关掉预览也会按设置继续抽检，画面不留存。</p>
     </div>
     <!-- 水杯卡（UC-03）：点击水杯 = 看今日数据；「记一杯」是卡内显式动作 -->
     <div class="hud-card" data-hud="card-drink" hidden>
       <header>水杯 · 今日喝水</header>
       <p class="hud-card-state" data-hud="drink-count">今日喝水：—</p>
+      <label class="cup-size">每杯 <input data-cup inputmode="numeric" maxlength="4" value="250" aria-label="每杯毫升数"> 毫升</label>
       <p class="hud-card-state" data-hud="drink-last" hidden></p>
       <div class="hud-card-actions">
         <button type="button" class="hud-card-btn" data-hud="drink-btn">记一杯</button>
+        <button type="button" class="hud-card-btn hud-card-btn-ghost" data-undo disabled>撤销上杯</button>
         <button type="button" class="hud-card-btn hud-card-btn-ghost" data-hud="card-close">关闭</button>
       </div>
       <p class="hud-card-note">每记一杯，水位下降 ¼。60 秒内重复点击只记一次。</p>
@@ -107,8 +121,18 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
   `;
   document.body.appendChild(root);
 
+  root.querySelector('[data-guide]').onclick = () => onTool?.('guide');
+  const soundButton = root.querySelector('[data-sound]');
+  soundButton.onclick = async () => {
+    try {
+      const active = await onSound();
+      soundButton.setAttribute('aria-pressed',String(active));
+      showToast(active ? '房间音效已开启' : '房间音效已关闭');
+    } catch { showToast('当前浏览器无法播放音效'); }
+  };
   const connectionEl = root.querySelector('[data-hud="connection"]');
   const toolbarEl = root.querySelector('[data-hud="toolbar"]');
+  root.querySelector('.plant-link').addEventListener('click', () => onTool?.('plant'));
   const stepsEl = root.querySelector('[data-hud="steps"]');
   const stepsValueEl = root.querySelector('[data-hud="steps-value"]');
   const stepsUnitEl = root.querySelector('[data-hud="steps-unit"]');
@@ -124,6 +148,7 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
   const restoreEl = root.querySelector('[data-hud="restore"]');
   const privacyCardEl = root.querySelector('[data-hud="card-privacy"]');
   const calibrateCardEl = root.querySelector('[data-hud="card-calibrate"]');
+  const mirror = createMirror(calibrateCardEl, onCalibrate);
   const calibrateStateEl = root.querySelector('[data-hud="calibrate-state"]');
   const calibrateBtnEl = root.querySelector('[data-hud="calibrate-btn"]');
   const drinkCardEl = root.querySelector('[data-hud="card-drink"]');
@@ -131,11 +156,23 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
   const drinkLastEl = root.querySelector('[data-hud="drink-last"]');
   const drinkBtnEl = root.querySelector('[data-hud="drink-btn"]');
 
+  const cup = drinkCardEl.querySelector('[data-cup]');
+  const undo = drinkCardEl.querySelector('[data-undo]');
+  try { cup.value = parseCup(localStorage.getItem('xiaoqi.cupMl')) ?? 250; } catch {}
+  cup.oninput = () => cup.setCustomValidity('');
+  undo.onclick = () => onDrink?.({undo_id: Number(undo.dataset.id)});
   calibrateBtnEl.addEventListener('click', () => {
     if (typeof onCalibrate === 'function') onCalibrate();
   });
   drinkBtnEl.addEventListener('click', () => {
-    if (typeof onDrink === 'function') onDrink();
+    const ml = parseCup(cup.value);
+    if (ml === null) {
+      cup.setCustomValidity('请输入 50 至 1500 之间的整数');
+      cup.reportValidity();
+      return;
+    }
+    try { localStorage.setItem('xiaoqi.cupMl', String(ml)); } catch {}
+    onDrink?.({ml});
   });
   // 两张带关闭钮的卡共用同一样式类；各自绑自己的按钮
   root.querySelectorAll('[data-hud="card-close"]').forEach((el) =>
@@ -157,6 +194,7 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
 
   // ---- 隐形：整层隐显；留一个常驻恢复钮 + Esc 快捷键 ----
   function setStealth(on) {
+    if (on) mirror.stop();
     root.classList.toggle('is-stealth', on);
     restoreEl.hidden = !on;
   }
@@ -208,6 +246,7 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
   });
 
   function hideCard() {
+    mirror.stop();
     if (!openCard) return;
     openCard.hidden = true;
     openCard = null;
@@ -226,17 +265,25 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
     /** 水杯卡内容：d = { count_today, last_ts? } | null（未连接显示「—」） */
     setDrinkCard(d) {
       const n = d && Number(d.count_today);
-      drinkCountEl.textContent = Number.isFinite(n)
+      undo.disabled = !d?.undo_id;
+      undo.dataset.id = d?.undo_id ?? '';
+      drinkCountEl.textContent = volumeText(d) || (Number.isFinite(n)
         ? `今日喝水：${n} 杯`
-        : '今日喝水：—（未连接后端）';
+        : '今日喝水：—（尚未连接）');
       const ts = d && Number(d.last_ts);
-      const has = Number.isFinite(ts) && ts > 0;
+      const has = n > 0 && Number.isFinite(ts) && ts > 0;
       drinkLastEl.hidden = !has;
       if (has) drinkLastEl.textContent = `上次喝水：${new Date(ts).toTimeString().slice(0, 5)}`;
     },
     hideCard,
+    enablePreview(ready) {
+      mirror.enable(ready);
+      calibrateCardEl.querySelector('[data-mirror-tip]').hidden = !ready;
+    },
     /** 校准卡状态行文字（main.js 轮询 /api/state 后回填） */
-    setCalibrateState(text) {
+    setCalibrateState(text, action) {
+      calibrateBtnEl.disabled = !action;
+      if (action) calibrateBtnEl.textContent = action;
       calibrateStateEl.textContent = text;
     },
     /** 当日喝水次数（协议 v0.2 增 2）：null/缺 count_today = 后端未实现 → 藏行，不补 0 */
@@ -265,8 +312,8 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
       flashCard(partnerEl);
     },
     /** 是否已连上数据源（XQ-006 接 WS 后调用；当前只切样式类） */
-    setConnected(connected) {
-      const label = connected ? '已连接' : '未连接';
+    setConnected(connected, source) {
+      const label = !connected ? '未连接' : source === 'sim' ? '模拟演示' : '已连接';
       if (connectionEl.textContent !== label) connectionEl.textContent = label;
       partnerEl.classList.toggle('is-live', Boolean(connected));
     },
@@ -282,12 +329,14 @@ export function createHud({ onTool, onCalibrate, onDrink, initialState = 'uprigh
     setSitting(msg) {
       const r = (msg && (msg.sitting || msg)) || {};
       const ts = Number(r.ts ?? msg?.ts);
-      const check = describeCheck(r);
+      const check = describeCheck(r, msg?.pose_source);
       const time = Number.isFinite(ts) && ts > 0 && (r.state || r.error)
         ? new Date(ts).toTimeString().slice(0,8)+' · ' : '';
       checkEl.dataset.tone = check.tone;
       checkValueEl.textContent = time+check.text;
-      checkEl.title = r.error || '';
+      calibrateCardEl.querySelector('[data-hud="mirror-result"]').textContent = (time ? "最近抽检 · " : "") + time + check.text;
+      calibrateCardEl.querySelector('[data-mirror-tip]').textContent = mirrorTip(r);
+      checkEl.title = r.error || r.reason_text || '';
       flashCard(checkEl); // 60s 一轮的结果回流必须可见（AC-07 实测观测点）
     },
     /**

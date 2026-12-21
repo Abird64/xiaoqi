@@ -1,3 +1,4 @@
+import { panelWall, trimWindow, detailDesk } from './joinery.js';
 import * as THREE from 'three';
 import { clay, NAME, roundedBox } from './materials.js';
 
@@ -60,23 +61,11 @@ export function furnishShelf(wall) {
   }
 }
 
-function curtain(frame) {
-  const geo = new THREE.PlaneGeometry(1,1,64,16);
-  const p = geo.attributes.position;
-  for (let i=0;i<p.count;i++) {
-    const u=p.getX(i)+.5, v=p.getY(i)+.5;
-    const fold = Math.sin(u*10*Math.PI);
-    const width = .45-.2*Math.sin(v*Math.PI);
-    p.setXYZ(i,u*width,2.9*v+.052+.012*fold*(1-v),.06*fold);
-  }
-  geo.computeVertexNormals();
-  const fabric = clay(0xffefd6,{side:THREE.DoubleSide,transparent:true,opacity:.74,depthWrite:false});
-  place(frame,new THREE.Mesh(geo,fabric),-2.99,0,.13);
-}
-
 export function furnishStudy(get) {
   stationery(get('desk-top-long'));
-  curtain(get(NAME.window));
+  trimWindow(get(NAME.window));
+  for (const wall of [NAME.wallLeft,NAME.wallRight,NAME.wallFront]) panelWall(get(wall));
+  detailDesk(get);
 }
 
 // 云层和灯光共用一张静态贴图，帧间只更新偏移量或透明度。

@@ -622,6 +622,28 @@ body:has(.screen-panel:not([hidden])) .hud-summary,
   background: rgba(111, 168, 220, 0.26);
 }
 
+/* 退出按钮：破坏性操作，与普通按钮区分开（颜色 + 文案，不只靠颜色） */
+.sp-btn-danger {
+  border-color: rgba(232, 163, 61, 0.55);
+  background: rgba(232, 163, 61, 0.16);
+  color: var(--hud-warm);
+}
+
+.sp-btn-danger:hover {
+  background: rgba(232, 163, 61, 0.3);
+}
+
+/* 工具条上的「退出」钮：破坏性操作，与其它钮区分开 */
+.hud-tool[data-tool="quit"] {
+  border-color: rgba(232, 163, 61, 0.5);
+  color: var(--hud-warm);
+}
+
+.sp-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
 /* 设置标签（增 4）：窄屏内数字/时间输入 */
 .sp-settings td {
   padding: 3px 8px;
@@ -903,3 +925,134 @@ body:has(.screen-panel:not([hidden])) .hud-summary,
   .sp-step-value meter { display: none; }
   .sp-week { font-size: 12px; }
 }
+
+.hud-steps { position: relative; }
+.plant-link {
+  position: absolute;
+  right: 0;
+  top: 6px;
+  pointer-events: auto;
+  border: 0;
+  border-radius: 9px;
+  background: #73945622;
+  color: #355845;
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+.plant-link:hover, .plant-link:focus-visible { background: #bdd59c99; }
+.hud-card-btn:disabled { opacity: .55; cursor: default; }
+@media (max-width: 540px) {
+  .plant-link { position: static; align-self: flex-start; }
+}
+
+/* 初见与答辩共用同一条导览。房间仍然可见，随时可以退出。 */
+.guiding .hud, .guiding .room-hint { display:none; }
+.room-guide {
+  position:fixed; left:50%; bottom:max(22px,env(safe-area-inset-bottom));
+  transform:translateX(-50%); z-index:15; box-sizing:border-box;
+  width:min(446px,calc(100vw - 30px)); padding:14px 22px 17px;
+  background:rgba(255,250,234,.96); color:#254d3f; border-radius:24px;
+  box-shadow:0 12px 46px #291c1430; border:1px solid #fff8;
+  font:14px/1.5 system-ui,sans-serif;
+}
+.guide-meta,.guide-row { display:flex; align-items:center; gap:12px; }
+.guide-meta { justify-content:space-between; color:#567361; font-size:12px; letter-spacing:.12em; }
+.room-guide strong { display:block; font:700 24px/1.5 'Noto Serif CJK SC',serif; }
+.room-guide p { margin:3px 0 14px; color:#515b4d; }
+.room-guide button, .room-option {
+  border:none; background:none; font:inherit; color:inherit; padding:6px; cursor:pointer;
+}
+.guide-row button:last-child { background:#346450; color:#fffcef; border-radius:18px; padding:6px 18px; }
+.guide-row progress { flex:1; min-width:0; height:6px; accent-color:#648664; }
+.room-guide button:hover,.room-option:hover { text-decoration:underline; }
+.room-option { pointer-events:auto; font-size:12px; color:var(--hud-warm); padding:4px 5px; }
+.room-option[aria-pressed=true] { background:#c6dbad; border-radius:10px; color:#224a35; }
+.room-hint {
+  position:fixed; z-index:8; pointer-events:none; color:#fffdf4; background:#233f36ed;
+  padding:7px 12px; border-radius:14px; font:13px system-ui,sans-serif;
+}
+@media (max-height:480px) {
+  .room-guide { width:min(350px,50vw); left:12px; transform:none; bottom:10px; padding:8px 14px; }
+  .room-guide strong { font-size:18px; }
+  .room-guide p { margin-bottom:4px; }
+}
+.sp-recap {
+  display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 18px;
+  margin:0 0 16px; padding:14px 18px; border-radius:16px;
+  background:linear-gradient(110deg,#dce9d8,#f3ebd2); color:#355748;
+}
+.sp-recap strong { font:700 21px/1.5 'Noto Serif CJK SC',serif; }
+.study .sp-overview tr { padding:14px; }
+
+/* 横向房间的水杯位于左下方，读数放在桌外。 */
+@media (min-width:601px), (orientation:landscape) {
+  .study .hud-summary { left:auto; right:max(18px,env(safe-area-inset-right)); }
+}
+.study .screen-body:has(.sp-overview) { padding:16px 20px; }
+.study .sp-overview tbody { gap:10px; }
+.study .sp-overview tr { padding:10px 14px; }
+.study .sp-overview .sp-v { font-size:18px; }
+
+.mirror-feed {
+  display: block;
+  max-width: 100%;
+  max-height: 28vh;
+  margin: 8px auto;
+  border: 3px solid #c5a67d;
+  border-radius: 28px;
+  transform: scaleX(-1);
+}
+.mirror-feed[hidden] { display: none; }
+[data-preview-note]:not(:empty) { margin: 6px 0; }
+[data-hud="mirror-result"] { font-weight: 600; }
+
+@media (min-width: 760px) and (min-aspect-ratio: 11/10) {
+  [data-hud="card-calibrate"] {
+    left: 74%;
+    top: 52%;
+    bottom: auto;
+    transform: translate(-50%, -50%);
+    width: min(39vw, 360px);
+    max-height: 77vh;
+    border-radius: 22px;
+    box-shadow: 0 12px 36px #62462e22;
+  }
+}
+
+.sp-pair {
+  display: grid;
+  grid-template-columns: minmax(180px, 39%) 1fr;
+  align-items: center;
+  gap: 24px;
+}
+.sp-pair h3 { margin: 0; }
+.sp-pair .sp-input { width: 100%; max-width: 190px; display: block; margin-top: 6px; }
+.sp-qr {
+  display: grid;
+  place-items: center;
+  background: white;
+  color: #536e64;
+  border-radius: 16px;
+  aspect-ratio: 1;
+  overflow: hidden;
+}
+.sp-qr svg { width: 100%; height: auto; display: block; }
+.sp-alternate { margin: 14px 0 6px; overflow-wrap: anywhere; }
+.sp-alternate summary { cursor: pointer; font-weight: 600; }
+.sp-alternate .sp-token { color: inherit; }
+@media (max-width: 640px) {
+  .sp-pair { grid-template-columns: 1fr; gap: 12px; }
+  .sp-qr { width: min(100%, 220px); justify-self: center; }
+}
+
+.cup-size { display:flex; align-items:center; gap:.55rem; margin:.6rem 0; }
+.cup-size input { font:inherit; width:5em; padding:.35em; text-align:center; color:inherit; background:#fff9; border:1px solid #ac9982; border-radius:8px; }
+[data-hud="card-drink"] .hud-card-actions { flex-wrap:wrap; }
+[data-mirror-tip], .check-summary { border-radius:12px; padding:12px; background:#769e821f; }
+.check-summary { margin:12px 0; }
+.check-summary p { margin:6px 0; }
+.check-summary summary { cursor:pointer; }
+.check-summary div { display:grid; grid-template-columns:4em 1fr 8em; align-items:center; gap:.5em; }
+.check-summary meter { width:100%; }
