@@ -1,13 +1,13 @@
 # 小栖步数 · Android 手机端
 
-> 统计**当日步数**，按小栖接口协议 `POST /api/ingest/health` 同步到电脑端；
-> 小栖网页（3D 房间 / 挂历 / 左下步数卡）通过现有 WebSocket 自动刷新，手机端零改动接入。
+> 统计**当日步数**与**当日应用使用时长**，按小栖接口协议 `POST /api/ingest/health` 同步到电脑端；
+> 小栖网页（3D 房间 / 挂历 / 左下步数卡 / 电脑屏「应用时长」标签与概览卡片）通过现有 WebSocket 自动刷新。
 
 <p>
 <img alt="android" src="https://img.shields.io/badge/platform-Android%208.0%2B-3ddc84">
 <img alt="target" src="https://img.shields.io/badge/targetSdk-34-blue">
-<img alt="apk" src="https://img.shields.io/badge/APK-190%20KB-brightgreen">
-<img alt="tests" src="https://img.shields.io/badge/tests-98%20passed-success">
+<img alt="apk" src="https://img.shields.io/badge/APK-470%20KB-brightgreen">
+<img alt="tests" src="https://img.shields.io/badge/tests-163%20passed-success">
 </p>
 
 ---
@@ -16,7 +16,7 @@
 
 | 文件 | 说明 |
 |---|---|
-| **[`release/xiaoqi-steps-1.0.0.apk`](release/xiaoqi-steps-1.0.0.apk)** | 已签名、可直接侧载的 APK（Android 8.0+，targetSdk 34，约 190 KB） |
+| **[`release/xiaoqi-steps-1.0.0.apk`](release/xiaoqi-steps-1.0.0.apk)** | 已签名、可直接侧载的 APK（Android 8.0+，targetSdk 34，约 470 KB；含应用时长上报） |
 | [`app/`](app/) | 完整 Android 工程源码（Java，无第三方依赖，Android Studio 可直接打开） |
 | [`tools/build-apk.ps1`](tools/build-apk.ps1) | **无需 Gradle / 无需联网**的 APK 构建脚本（aapt2 + javac + d8 + zipalign + apksigner） |
 | [`tools/dev_server.py`](tools/dev_server.py) | 零依赖联调后端 + 网页面板，不装摄像头依赖也能验证整条链路 |
@@ -102,18 +102,34 @@ App 在前台服务里持续接收传感器事件，维护：
 
 ### 3. 按协议同步
 
-请求体严格遵循小栖接口协议 §4：
+请求体严格遵循小栖接口协议 §4；获得「使用情况访问权限」时还会带上应用时长：
 
 ```http
 POST /api/ingest/health
 Content-Type: application/json
 X-Xiaoqi-Token: <配对令牌>
 
-{"steps":3210,"ts":1789526000000,"source":"android-app","device_id":"android-xxxx"}
+{"steps":3210,"ts":1789526000000,"source":"android-app","device_id":"android-xxxx",
+ "screen_minutes":142,
+ "screen_hourly":[0,0,0,0,0,1,3,8,12,10,7,6,9,8,7,6,5,4,3,2,1,0,0,0],
+ "top_apps":[{"pkg":"com.tencent.mm","label":"微信","minutes":63}],
+ "hour_apps":[[],[],[],[],[],[],[],[],[],
+              [{"pkg":"com.tencent.mm","label":"微信","minutes":8}],
+              [],[],[],[],[],[],[],[],[],[],[],[],[],[]],
+ "usage_source":"events"}
 ```
 
 - `source` 使用协议 D-009 新增的 **`android-app`**；
 - `device_id` 由 `ANDROID_ID` 生成并持久化，用于后端 60 秒幂等去重；
+- 应用时长来自 `UsageStatsManager`：`screen_minutes` 是当日累计，`screen_hourly` 是
+  0–23 时的 24 项分钟数；`top_apps` 是当日排行（最多 8 条，带应用显示名 `label`），
+  `hour_apps` 是 24 个小时的应用明细（每小时最多 8 条），`usage_source` 说明今日总时长
+  与排行来自系统日桶（`daily`）还是事件流兜底（`events`）。**没有「使用情况访问权限」或
+  读取失败时请求体不带这些字段**，不会伪造 0，也不会阻断步数同步；
+- 横屏游戏被通知栏/游戏助手盖住时，系统可能只发 `ACTIVITY_PAUSED`、不发 `ACTIVITY_RESUMED`。
+  `UsageAggregator` 不把 `PAUSED` 立即当结束：先挂起，随后若只有 SystemUI / vivo 游戏魔盒
+  （`com.vivo.gamecube` 等）覆盖层事件就保持当前应用；只有桌面/本应用/另一个真实应用
+  `RESUMED`、灭屏或窗口结束才收尾。`CoreSelfTest` 有对应回归用例；
 - 默认每 **5 分钟**同步一次；步数每增加 **300 步**且距上次尝试 ≥ **75 秒**时提前同步
   （协议规定 60 秒内重复上报会被丢弃，75 秒是安全下限）；
 - 手动「立即同步」；打开 App 时若距上次尝试 ≥75 秒也会顺手补一次；
@@ -142,15 +158,19 @@ TYPE_STEP_COUNTER / TYPE_STEP_DETECTOR
         │  （前台服务，锁屏持续）
         ▼
 StepTracker（纯 Java：日切 / 重启 / 断流 / 防跳变）
-        │  SharedPreferences
+
+UsageStatsManager → UsageStatsReader → UsageSync
+        │  （使用情况访问权限；无权限则不带）
         ▼
 SyncClient（HttpURLConnection，无第三方库）
         │  POST /api/ingest/health   X-Xiaoqi-Token
+        │  steps + screen_minutes / screen_hourly / top_apps / hour_apps / usage_source
         ▼
-小栖后端 PhoneIngest（令牌 / 60s 幂等 / 只前进不回退）
+小栖后端 PhoneIngest（令牌 / 同采集时间去重 / 只前进不回退）
         │  Hub.publish
         ▼
 WebSocket /ws  →  frontend/src/live.js  →  steps.js 三态  →  房间 HUD / 挂历
+                                          └→ app-usage.js  →  电脑屏「应用时长」/ 概览
 ```
 
 本项目的 `tools/test-integration.py` 会直接 `import` 小栖真实的
@@ -174,7 +194,10 @@ WebSocket /ws  →  frontend/src/live.js  →  steps.js 三态  →  房间 HUD 
 | 60 秒幂等 | 自动同步最小间隔 75 秒；手动连点可能被去重，会明确提示 |
 | 只前进不回退 | 服务端行为；App 跨零点上报更小值即触发「新的一天」 |
 | 15 分钟 stale | 由后端/前端判断；App 首页也会按 `lastSyncAt` 自行显示「待同步」 |
-| `screen_minutes` / `top_apps` | **本版未实现**（D-009 可选扩展；当前后端也未消费） |
+| `screen_minutes` / `top_apps` | **已实现**：有使用情况权限时随步数上报；`top_apps` 最多 8 条并带应用显示名；无权限则不带 |
+| `screen_hourly` | **本站扩展**（2026-12-26）：长度 24 的分钟数组，供电脑屏柱状图使用 |
+| `hour_apps` | **本站扩展**（2026-12-26）：24 小时的应用明细，每小时最多 8 条，供电脑屏展开各时段应用时长和占比 |
+| `usage_source` | **本站诊断扩展**（2026-12-27）：`daily`（今日总时长/排行来自系统日桶）或 `events`（系统日桶不可用，回退事件流）；用于确认横屏游戏时长走的是哪一路 |
 
 ---
 
@@ -232,7 +255,7 @@ apksigner sign → verify → aapt2 dump badging`，并打印 APK 的 SHA256。
 > 联调脚本只用 Python 标准库，需要 **Python 3.10+**（本环境为 3.13.7）。
 
 ```powershell
-# 1) 纯 Java 核心：82 项（含配对码解析与 NV21 二维码解码回环）
+# 1) 纯 Java 核心：114 项（含配对码解析与 NV21 二维码解码回环、应用时长载荷、系统覆盖层打断回归）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\test-core.ps1
 
 # 2) 独立联调后端：17 项（标准库）
@@ -249,9 +272,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\test-all.ps1
 
 | 套件 | 结果 | 覆盖 |
 |---|---|---|
-| `CoreSelfTest` | **82 passed / 0 failed** | 日切、重启、断流、防跳变、降级计步器、URL 归一化、JSON、HTTP 200/400/401、探测接口、配对码校验、NV21 解码回环 |
+| `CoreSelfTest` | **114 passed / 0 failed** | 日切、重启、断流、防跳变、降级计步器、URL 归一化、JSON、应用时长载荷（含 `hour_apps`/显示名/`usage_source`）、系统覆盖层打断回归、HTTP 200/400/401、探测接口、配对码校验、NV21 解码回环 |
 | `DevServerTest` | **17 passed / 0 failed** | 令牌、幂等、只前进不回退、history、reset、面板 |
-| `IntegrationTest` | **24 passed / 0 failed** | 真实 `PhoneIngest`、`source=android-app`、`device_id`、WS 广播、400/401、日期重置 |
+| `IntegrationTest` | **32 passed / 0 failed** | 真实 `PhoneIngest`、`source=android-app`、`device_id`、WS 广播、应用时长快照（含 `hour_apps`/显示名/`usage_source`）、400/401、日期重置 |
 | APK 构建 | **OK** | v2/v3 签名校验、manifest 权限/服务类型、dex 类、R.java |
 
 **没有做真机运行测试**：本环境没有连接 Android 设备，SDK 也没有系统镜像，无法
@@ -271,9 +294,11 @@ android/
 │       ├── java/com/xiaoqi/steps/
 │       │   ├── core/                 # 纯 Java，可脱离 Android 测试
 │       │   │   ├── StepTracker.java  # 今日步数算法
-│       │   │   ├── SyncClient.java   # 协议客户端
+│       │   │   ├── SyncClient.java   # 协议客户端（步数 + 应用时长）
 │       │   │   ├── SyncConfig.java
 │       │   │   ├── SyncResult.java
+│       │   │   ├── UsageAggregator.java # 事件流 → 每小时/应用用量
+│       │   │   ├── UsageDay.java
 │       │   │   └── MiniJson.java
 │       │   ├── MainActivity.java
 │       │   ├── SettingsActivity.java
@@ -282,6 +307,9 @@ android/
 │       │   ├── BootReceiver.java
 │       │   ├── AppConfig.java
 │       │   ├── StepRepository.java
+│       │   ├── UsagePage.java        # 应用使用情况页
+│       │   ├── UsageStatsReader.java # UsageStatsManager 读取
+│       │   ├── UsageSync.java        # 同步载荷（无权限返回 null）
 │       │   ├── Notifications.java
 │       │   ├── Permissions.java
 │       │   ├── RingView.java
@@ -301,8 +329,9 @@ android/
 1. **真机未跑**：见上；算法与网络链路已测，Android UI/传感器/厂商后台策略需要真机确认。
 2. **首次安装从 0 开始**：不会把安装前的「开机以来」步数算进今天；这是有意为之，避免虚高。
 3. **只支持 Android**：与小栖 D-009 一致，不做 iOS；iOS 的 Screen Time entitlement 不可行。
-4. **只做步数**：`screen_minutes` / `top_apps` 未实现（需要 `UsageStatsManager` 特殊权限，
-   且当前参考后端 `PhoneIngest` 尚未消费这两个字段）。协议已预留，后续可加。
+4. **应用时长依赖系统特殊权限**：需要在系统设置里手动开启「使用情况访问权限」。
+   未授权或读取失败时不上报 `screen_minutes` / `screen_hourly` / `top_apps` / `hour_apps` / `usage_source`，电脑端显示
+   「—」或「待同步」，不会补 0。
 5. **国产 ROM 可能杀后台**：已做前台服务 + 开机自启 + JobScheduler + 电池白名单引导，
    但 MIUI/EMUI/ColorOS 仍需手动允许「自启动 / 后台运行」。
 6. **明文 HTTP**：局域网演示用 `usesCleartextTraffic=true`；令牌以明文存应用私有

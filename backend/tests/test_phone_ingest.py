@@ -168,6 +168,9 @@ def test_no_timestamp_same_count_survives_midnight(monkeypatch):
     ing, _ = _ingest()
     ing.accept(0, None, None, "a", "1")
     clock = midnight
-    assert ing.snapshot() == {"steps": None, "updated_ts": None, "stale": True}
+    assert ing.snapshot() == {"steps": None, "updated_ts": None, "stale": True,
+                              "screen_minutes": None, "screen_hourly": None,
+                              "top_apps": None, "hour_apps": None,
+                              "usage_source": None, "screen_updated_ts": None}
     assert not ing.accept(0, None, None, "a", "1")["deduped"]
     assert ing.snapshot()["steps"] == 0
