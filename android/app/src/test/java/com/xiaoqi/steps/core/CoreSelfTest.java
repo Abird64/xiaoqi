@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -47,6 +48,7 @@ public final class CoreSelfTest {
         testQrRoundTrip();
         testHttpClient();
         testHttpErrors();
+        testUsageAggregator();
 
         System.out.println();
         System.out.println("========================================");
@@ -330,6 +332,99 @@ public final class CoreSelfTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    /** 应用时长聚合：按包各自成对计时（多窗口/小窗并存、同毫秒回调、灭屏收尾等边界）。 */
+    private static void testUsageAggregator() {
+        ZoneId sh = ZoneId.of("Asia/Shanghai");
+        long day0 = at(sh, 2026, 12, 27, 0, 0);
+        long min = 60_000L;
+        List<String> excludes = java.util.Arrays.asList("com.launcher", "com.android.systemui");
+
+        // 1) 基础：10:00 打开 10 分钟
+        List<UsageAggregator.Event> e1 = java.util.Arrays.asList(
+                new UsageAggregator.Event(day0 + 600 * min, "app.a", UsageAggregator.TYPE_RESUMED),
+                new UsageAggregator.Event(day0 + 610 * min, "app.a", UsageAggregator.TYPE_PAUSED));
+        UsageAggregator.DayStats s1 = UsageAggregator.aggregateDay(
+                e1, day0, day0 + 24 * 60 * min, excludes, 24);
+        eq(10L, s1.totalMinutes, "聚合：单应用 10 分钟");
+        eq(10L, s1.hourlyMinutes[10], "聚合：归到第 10 小时");
+
+        // 2) 多窗口并存（王者 + 抖音同时在前台）：各自计时，互不收尾
+        long h16 = 16 * 60;
+        List<UsageAggregator.Event> e2 = java.util.Arrays.asList(
+                new UsageAggregator.Event(day0 + h16 * min, "game", UsageAggregator.TYPE_RESUMED),
+                new UsageAggregator.Event(day0 + (h16 + 1) * min, "douyin", UsageAggregator.TYPE_RESUMED),
+                new UsageAggregator.Event(day0 + (h16 + 30) * min, "game", UsageAggregator.TYPE_PAUSED),
+                new UsageAggregator.Event(day0 + (h16 + 40) * min, "douyin", UsageAggregator.TYPE_PAUSED));
+        UsageAggregator.DayStats s2 = UsageAggregator.aggregateDay(
+                e2, day0, day0 + 24 * 60 * min, excludes, 24);
+        eq(30L, minutesOf(s2, "game"), "聚合：小窗游戏期间不被抖音 RESUMED 截断");
+        eq(39L, minutesOf(s2, "douyin"), "聚合：抖音同时段独立计时");
+        eq(69L, s2.totalMinutes, "聚合：并存时段两个应用都计入总时长");
+        eq(69L, s2.hourlyMinutes[16], "聚合：小时柱与总时长自洽");
+
+        // 3) 08:00 打开；08:13 桌面/通知栏 RESUMED、08:14 收回；08:28 应用 PAUSED
+        long h8 = 8 * 60;
+        List<UsageAggregator.Event> e3 = java.util.Arrays.asList(
+                new UsageAggregator.Event(day0 + h8 * min, "app.a", UsageAggregator.TYPE_RESUMED),
+                new UsageAggregator.Event(day0 + (h8 + 13) * min, "com.launcher", UsageAggregator.TYPE_RESUMED),
+                new UsageAggregator.Event(day0 + (h8 + 14) * min, "com.launcher", UsageAggregator.TYPE_PAUSED),
+                new UsageAggregator.Event(day0 + (h8 + 28) * min, "app.a", UsageAggregator.TYPE_PAUSED));
+        UsageAggregator.DayStats s3 = UsageAggregator.aggregateDay(
+                e3, day0, day0 + 24 * 60 * min, excludes, 24);
+        eq(28L, minutesOf(s3, "app.a"), "聚合：通知栏/桌面短暂出现不打断应用");
+        no(minutesOf(s3, "com.launcher") > 0, "聚合：桌面不计入排行");
+
+        // 4) 同一毫秒 PAUSED+RESUMED（应用内切页面）会话不断
+        long h9 = 9 * 60;
+        List<UsageAggregator.Event> e4 = java.util.Arrays.asList(
+                new UsageAggregator.Event(day0 + h9 * min, "app.a", UsageAggregator.TYPE_RESUMED),
+                new UsageAggregator.Event(day0 + (h9 + 10) * min, "app.a", UsageAggregator.TYPE_RESUMED),
+                new UsageAggregator.Event(day0 + (h9 + 10) * min, "app.a", UsageAggregator.TYPE_PAUSED),
+                new UsageAggregator.Event(day0 + (h9 + 20) * min, "app.a", UsageAggregator.TYPE_PAUSED));
+        UsageAggregator.DayStats s4 = UsageAggregator.aggregateDay(
+                e4, day0, day0 + 24 * 60 * min, excludes, 24);
+        eq(20L, minutesOf(s4, "app.a"), "聚合：同毫秒切页面不断会话");
+
+        // 5) 灭屏：所有开着的会话一起收尾；解锁后重新 RESUMED 继续计
+        //    00:30 A 开，00:35 B 开，00:40 灭屏，01:00 A 再开，查询终点 01:30
+        List<UsageAggregator.Event> e5 = java.util.Arrays.asList(
+                new UsageAggregator.Event(day0 + 30 * min, "app.a", UsageAggregator.TYPE_RESUMED),
+                new UsageAggregator.Event(day0 + 35 * min, "app.b", UsageAggregator.TYPE_RESUMED),
+                new UsageAggregator.Event(day0 + 40 * min, "android", UsageAggregator.TYPE_SCREEN_OFF),
+                new UsageAggregator.Event(day0 + 60 * min, "app.a", UsageAggregator.TYPE_RESUMED));
+        UsageAggregator.DayStats s5 = UsageAggregator.aggregateDay(
+                e5, day0, day0 + 90 * min, excludes, 24);
+        eq(40L, minutesOf(s5, "app.a"), "聚合：灭屏收尾 + 解锁后继续计");
+        eq(5L, minutesOf(s5, "app.b"), "聚合：灭屏同时收尾所有应用");
+
+        // 6) 重复 RESUMED / 孤立 PAUSED：不重置起点、不产生负数
+        //    00:01 孤立 PAUSED；00:02 RESUMED；00:07 重复 RESUMED；00:17 PAUSED
+        List<UsageAggregator.Event> e6 = java.util.Arrays.asList(
+                new UsageAggregator.Event(day0 + 1 * min, "app.a", UsageAggregator.TYPE_PAUSED),
+                new UsageAggregator.Event(day0 + 2 * min, "app.a", UsageAggregator.TYPE_RESUMED),
+                new UsageAggregator.Event(day0 + 7 * min, "app.a", UsageAggregator.TYPE_RESUMED),
+                new UsageAggregator.Event(day0 + 17 * min, "app.a", UsageAggregator.TYPE_PAUSED));
+        UsageAggregator.DayStats s6 = UsageAggregator.aggregateDay(
+                e6, day0, day0 + 24 * 60 * min, excludes, 24);
+        eq(15L, minutesOf(s6, "app.a"), "聚合：重复 RESUMED 不重置起点，孤立 PAUSED 忽略");
+
+        // 7) 缺 PAUSED：00:03 打开，查询终点 00:15
+        List<UsageAggregator.Event> e7 = java.util.Arrays.asList(
+                new UsageAggregator.Event(day0 + 3 * min, "app.a", UsageAggregator.TYPE_RESUMED));
+        UsageAggregator.DayStats s7 = UsageAggregator.aggregateDay(
+                e7, day0, day0 + 15 * min, excludes, 24);
+        eq(12L, minutesOf(s7, "app.a"), "聚合：缺 PAUSED 算到查询终点");
+    }
+
+    private static long minutesOf(UsageAggregator.DayStats stats, String pkg) {
+        for (UsageAggregator.AppUsage usage : stats.apps) {
+            if (usage.pkg.equals(pkg)) {
+                return usage.minutes;
+            }
+        }
+        return 0L;
     }
 
     private static void respond(HttpExchange exchange, int code, String body) throws java.io.IOException {

@@ -270,7 +270,7 @@ public final class StepService extends Service implements SensorEventListener {
             } else {
                 SyncConfig syncConfig = new SyncConfig(
                         cfg.baseUrl(), cfg.token(), cfg.deviceId());
-                result = SyncClient.push(syncConfig, steps, now);
+                result = SyncClient.push(syncConfig, steps, now, UsageSync.read(this));
             }
             cfg.recordSync(result, steps, now);
             lastSyncAttemptAt = now;

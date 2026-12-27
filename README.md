@@ -42,7 +42,7 @@
 | **P0 必做** | 状态驱动 | 状态机 + 有限套动画 + 过渡补间，**不**做逐帧骨骼绑定 |
 | **P1 重要** | 行为记录 | 桌面前台应用统计未接通，Wayland 方案待定 |
 | **P1 重要** | 定时健康提醒 | 真机按连接时间提醒起身，模拟模式按合成状态提醒 |
-| **P2 增强** | 手机多源数据 | 步数经 Android App（[`android/`](android/README.md)）上报；应用时长在 App 内本地统计展示（上报未接入协议） |
+| **P2 增强** | 手机多源数据 | 步数与应用时长经 Android App（[`android/`](android/README.md)）上报；电脑屏新增「应用时长」标签（昼夜背景 + 24 小时柱状图 + 使用排行 + 各时段应用时长/占比）和概览卡片 |
 
 ### 姿态判定（坐姿分类模型，D-018 · 2026-12-16）
 
@@ -73,7 +73,7 @@
 ┌──────────────────────▼───────────────────────────────────┐
 │  输入源（三路数据）                                        │
 │  ① 外置 USB 摄像头 → 姿态   ② Windows 前台应用 → 行为      │
-│  ③ Android App → 步数（HTTP 上报）                           │
+│  ③ Android App → 步数 + 手机应用时长（HTTP 上报）             │
 └──────────────────────────────────────────────────────────┘
 ```
 
@@ -83,7 +83,7 @@
 |---|---|
 | 感知（姿态） | Lightweight OpenPose（CPU，60s 周期抽检）+ 坐姿分类模型 `PostureMLP`（67 维特征 → 5 种子 MLP 集成，D-018） |
 | 感知（行为） | pywin32 / psutil（Windows 前台应用）；Linux 用 X11 `XGetInputFocus` / `xdotool`（Wayland 需 `xdg-desktop-portal`，未落地，见 D-015） |
-| 感知（手机） | Android 原生 App（[`android/`](android/README.md)，D-009）：`TYPE_STEP_COUNTER` → `POST /api/ingest/health`（`source=android-app`，60s 幂等）；应用时长为 App 内本地统计（`UsageStatsManager`），`screen_minutes` / `top_apps` 尚未上报 |
+| 感知（手机） | Android 原生 App（[`android/`](android/README.md)，D-009）：`TYPE_STEP_COUNTER` → `POST /api/ingest/health`（`source=android-app`，60s 幂等）；`UsageStatsManager` 的当日应用时长随同一次上报发送 `screen_minutes` / `screen_hourly` / `top_apps` / `hour_apps`（排行带应用显示名），未授权时不上报 |
 | 后端 | Python + FastAPI + WebSocket |
 | 前端 | Three.js + 程序化 low-poly 场景 + glTF / 动画片段混合（3D 房间世界已落地，见 `frontend/src/scene/`） |
 | 存储 | SQLite（本地） |
@@ -112,7 +112,7 @@
 - [x] M1 · 工具导通：摄像头 → 抽检判定 → 前端呈现全链路跑通
 - [x] 项目骨架落地（`backend/` 按 D-007 单进程事件总线）；姿态源收敛为 LW 抽检 + `--sim`（D-016）
 - [x] 接口协议 v0.2 收官：喝水计数、久坐当日统计、提醒引擎真链路、令牌重置
-- [x] Android 端：步数上报 + 应用时长本地统计（D-009，[`android/`](android/README.md)）
+- [x] Android 端：步数 + 应用时长上报（D-009，[`android/`](android/README.md)）
 - [x] 坐姿判定升级为分类模型：67 维特征 MLP 5 种子集成，`normal` / `abnormal`（D-018）
 - [x] 前端 3D 房间世界 + 健康伙伴（森林猫头鹰）多状态呈现
 - [ ] M2 判定调校：补训练数据、建独立测试集、AC-07 真机 30 分钟实测
@@ -139,6 +139,7 @@ python -m venv .venv                      # 只做一次
 .venv\Scripts\python -m xiaoqi --port 8000
 ```
 
+- 演示/验收可加 `--demo`（例如 `python -m xiaoqi --demo --port 8000`）：使用临时数据库，带七日步数和今日手机应用时长示例，退出后清理。`--sim` 只模拟姿态，不伪造手机数据。
 - 摄像头后端按平台自动选（Windows DSHOW → MSMF → ANY，Linux V4L2 → ANY），见 `backend/xiaoqi/vision/camera_util.py`；不要在业务代码里写 `CAP_*`。
 - 姿态只能来自坐姿抽检：`torch` + `torchvision`（CPU 版）与 LW 仓库、权重是**必需**依赖，步骤见 [`backend/models/README.md`](backend/models/README.md)。坐姿分类模型 checkpoint（`posture_model.pt`）随仓库提交，clone 即有，无需额外下载。都没准备好时后端照常起服务，但**没有姿态数据**（`GET /api/health` 的 `sitting.model_ready=false` / `sitting.classifier_ready=false`、`pose_source=null`，`last_error` 写明缺哪一步），不会降级到其它姿态源（D-016）；`--sim` 仍可无摄像头开发前端。
 - 前端：`cd frontend && npm install && npm run dev`（`?ws=ws://127.0.0.1:8000/ws` 指向后端）。
@@ -147,7 +148,7 @@ python -m venv .venv                      # 只做一次
 
 ## Android 手机端（W11）
 
-完整工程在 [`android/`](android/README.md)：统计当日步数，按协议 `POST /api/ingest/health`
+完整工程在 [`android/`](android/README.md)：统计当日步数与当日应用使用时长，按协议 `POST /api/ingest/health`
 （`X-Xiaoqi-Token`、`source=android-app`）上报，电脑端房间通过现有 WebSocket 自动刷新。
 
 ```powershell
@@ -167,7 +168,7 @@ cd android
 python tools\dev_server.py --port 8765 --token xiaoqi-demo
 ```
 
-已知边界：上报只含步数（`screen_minutes` / `top_apps` 未接入协议，应用时长目前在 App 内本地统计展示）；APK 为调试签名；首次安装从 0 开始计步。
+已知边界：应用时长需要手机端开启「使用情况访问权限」，未授权时不上报，电脑端显示「—」而不是 0；APK 为调试签名；首次安装从 0 开始计步。
 详细说明、测试与真机验收清单见 [`android/README.md`](android/README.md) 和 [`android/docs/`](android/docs/README.md)。
 
 ---

@@ -1,7 +1,6 @@
 package com.xiaoqi.steps;
 
 import android.app.usage.UsageEvents;
-import android.app.usage.UsageStats;
 import android.app.usage.UsageStatsManager;
 import android.content.Context;
 import android.content.Intent;
@@ -17,45 +16,37 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * 读「手机今天各应用的前台使用时长」，以及「每个小时里各应用用了多久」。
  *
- * <p><b>为什么要换数据源（重点）</b>：上一版直接拿
- * {@code queryAndAggregateUsageStats(dayStart, now)} 的 {@code getTotalTimeInForeground()} 当权威值，
- * 结果所有应用都偏大（实测 8 小时 27 分 vs 系统 5 小时 9 分）。原因是这个方法内部按
- * {@code INTERVAL_BEST} 选桶，返回的是「与查询区间**有重叠**的所有桶」的累计——只要当前时间桶
- * 从昨天开始（例如按 24 小时滚动窗口对齐），昨天的使用量也会被整段加进来。
- * 这就是「所有 app 都变长」的根因，不是统计逻辑算错了，是**区间没裁剪**。
- *
- * <p><b>现在的做法</b>：改用 {@code queryUsageStats(INTERVAL_DAILY / INTERVAL_HOURLY)}，
- * 拿到的每条 {@code UsageStats} 都带 {@code getFirstTimeStamp()}——也就是这条数据所属桶的起点。
- * 用这个时间戳把不属于今天的桶整条丢掉，剩下的才是「今天 0 点到现在」的累计。
- * 桶不对齐（起点不在整点/零点）时说明该 ROM 用的是滚动窗口，无法裁剪，
- * 直接放弃系统这一路，回退到事件流（宁可少算，也不能把昨天算进来）。
- *
- * <p><b>三类数据的分工</b>：
+ * <p><b>为什么总时长、排行、每小时分布全部统一走事件流</b>：
  * <ol>
- *   <li><b>今日总时长 + 应用排行</b>：日桶（INTERVAL_DAILY），按 firstTimeStamp 裁剪到今日。</li>
- *   <li><b>每小时柱状图 + 点柱看明细</b>：小时桶（INTERVAL_HOURLY），同法裁剪并按桶起点归位。</li>
- *   <li><b>兜底</b>：以上任一路不可用时，用 {@code queryEvents()} 事件流自己重建
- *       （{@link UsageAggregator} 已处理灭屏/系统界面打断）。</li>
+ *   <li>旧版直接拿 {@code queryAndAggregateUsageStats(dayStart, now)} 的
+ *       {@code getTotalTimeInForeground()} 当权威值，所有应用都偏大（实测 8 小时 27 分
+ *       vs 系统 5 小时 9 分）——内部按 {@code INTERVAL_BEST} 选桶，把与区间有重叠的桶
+ *       （含昨天）整段加了进来。</li>
+ *   <li>改用 {@code queryUsageStats(INTERVAL_DAILY)} 再按 {@code getFirstTimeStamp()} 裁到今天后，
+ *       数字又变得明显偏小且缺应用（实测 2026-12-27：小栖显示总 1 小时 56 分、排行
+ *       王者 54 分 / 抖音 47 分 / 部落冲突 13 分、微信 0 分；系统「使用统计」是
+ *       抖音 5 小时 24 分 / 王者 4 小时 28 分 / 微信 35 分 / 部落冲突 35 分）。
+ *       说明 iQOO/OriginOS 的日桶时间戳语义和 AOSP 不一致，部分桶被裁掉，不可依赖。</li>
+ *   <li>事件流的量级明显更接近系统（当天事件流抖音约 5 小时、系统 5 小时 24 分），
+ *       只是被「单一前台游标」在王者小窗/游戏助手共存时丢掉了大段王者时长。</li>
  * </ol>
  *
- * <p>两路混用时口径可能不一致（柱之和 ≠ 总时长），所以这里做成「能用系统桶就全用系统桶」，
- * 只有系统桶整体不可用才整体回退事件流，保证屏幕上的数字自洽。
+ * <p><b>现在的口径</b>：事件流（{@code queryEvents()}）一次算出三样东西，天然自洽
+ * （排行之和 = 总时长、每小时明细之和 = 每小时柱子）：
+ * <ul>
+ *   <li>系统事件齐全，按包各自成对计时（见 {@link UsageAggregator}）；</li>
+ *   <li>跨应用多窗口同时在前台时各自计时，这与系统「使用统计」按应用累计的口径一致。</li>
+ * </ul>
  */
 final class UsageStatsReader {
 
     /** 往前多看 2 分钟：捕捉恰好跨零点、但 RESUMED 记在 00:00 之前的那条事件 */
     private static final long LOOKBACK_MS = 2L * 60L * 1000L;
-
-    /** 判定「桶起点落在今天」的容差：系统写时间戳有几十毫秒抖动 */
-    private static final long BUCKET_TOLERANCE_MS = 60L * 1000L;
 
     /** 系统界面：它常年「前台」，不排除会让排行第一名永远是它 */
     private static final String PKG_SYSTEM_UI = "com.android.systemui";
@@ -79,33 +70,21 @@ final class UsageStatsReader {
         List<String> excludes = excludePkgs(context);
         PackageManager pm = context.getPackageManager();
 
-        // 系统日桶：今日各应用前台累计（已按桶起点裁到今天）
-        Daily daily = dailyTotals(manager, dayStart, now, excludes, pm);
-
-        // 事件流：每小时分布 + 每小时的应用明细（系统没有「按小时」的接口）
         List<UsageAggregator.Event> events = readEvents(manager, dayStart, now);
         if (events == null) {
             return UsageDay.error("权限被系统收回", currentHour);
         }
         UsageAggregator.DayStats eventStats = UsageAggregator.aggregateDay(
                 events, dayStart, now, excludes, UsageDay.HOURS_OF_DAY);
+
+        List<UsageDay.Item> items = new ArrayList<>();
+        for (UsageAggregator.AppUsage usage : eventStats.apps) {
+            items.add(new UsageDay.Item(usage.pkg, labelOf(pm, usage.pkg), usage.minutes));
+        }
         List<List<UsageDay.Item>> hourlyApps = toHourlyItems(eventStats.hourlyApps);
 
-        List<UsageDay.Item> items;
-        long total;
-        if (daily != null) {
-            items = daily.items;
-            total = daily.totalMinutes;
-        } else {
-            // 日桶不可用：排行与总数退回事件流
-            List<UsageDay.Item> fromEvents = new ArrayList<>();
-            for (UsageAggregator.AppUsage usage : eventStats.apps) {
-                fromEvents.add(new UsageDay.Item(usage.pkg, labelOf(pm, usage.pkg), usage.minutes));
-            }
-            items = fromEvents;
-            total = eventStats.totalMinutes;
-        }
-        return UsageDay.ok(total, eventStats.hourlyMinutes, hourlyApps, items, currentHour);
+        return UsageDay.ok(eventStats.totalMinutes, eventStats.hourlyMinutes,
+                hourlyApps, items, currentHour);
     }
 
     /** 读事件流；返回 null 表示权限/服务异常（与「今天没有事件」区分开）。 */
@@ -142,74 +121,6 @@ final class UsageStatsReader {
         return events;
     }
 
-    private static final class Daily {
-        final List<UsageDay.Item> items;
-        final long totalMinutes;
-
-        Daily(List<UsageDay.Item> items, long totalMinutes) {
-            this.items = items;
-            this.totalMinutes = totalMinutes;
-        }
-    }
-
-    /**
-     * 日桶：今日各应用前台累计。
-     *
-     * <p>只接受 {@code firstTimeStamp} 落在今天的条目——这是把「昨天」挡在门外的关键一行。
-     * 同时做一次物理上限校验：所有应用的前台时间加起来不可能超过「0 点到现在」的总时长，
-     * 超过就说明区间没裁干净，整路作废。
-     *
-     * @return null 表示这一路不可用，调用方回退
-     */
-    private static Daily dailyTotals(UsageStatsManager manager, long dayStart, long now,
-                                     List<String> excludes, PackageManager pm) {
-        List<UsageStats> list;
-        try {
-            list = manager.queryUsageStats(UsageStatsManager.INTERVAL_DAILY,
-                    dayStart - LOOKBACK_MS, now);
-        } catch (Exception e) {
-            return null;
-        }
-        if (list == null || list.isEmpty()) {
-            return null;
-        }
-
-        long acceptFrom = dayStart - BUCKET_TOLERANCE_MS;
-        List<UsageDay.Item> all = new ArrayList<>();
-        long total = 0L;
-        boolean accepted = false;
-        for (UsageStats stats : list) {
-            if (stats == null) {
-                continue;
-            }
-            String pkg = stats.getPackageName();
-            if (pkg == null || isExcluded(pkg, excludes)) {
-                continue;
-            }
-            if (stats.getFirstTimeStamp() < acceptFrom) {
-                continue; // 跨天桶：包含昨天，整条丢弃
-            }
-            accepted = true;
-            long minutes = stats.getTotalTimeInForeground() / 60000L;
-            if (minutes <= 0L) {
-                continue; // 不足 1 分钟不占排行位置，也不进总数（与事件流口径一致）
-            }
-            total += minutes; // 先累加全部，最后才截断排行
-            all.add(new UsageDay.Item(pkg, labelOf(pm, pkg), minutes));
-        }
-        if (!accepted) {
-            return null; // 只有跨天桶，无法裁剪
-        }
-
-        long elapsedMinutes = (now - dayStart) / 60000L + 1L;
-        if (total > elapsedMinutes) {
-            return null; // 物理上不可能：说明混进了区间外的数据
-        }
-
-        sortAndTrim(all);
-        return new Daily(all, total);
-    }
-
     private static List<List<UsageDay.Item>> toHourlyItems(
             List<List<UsageAggregator.AppUsage>> source) {
         List<List<UsageDay.Item>> result = new ArrayList<>(UsageDay.HOURS_OF_DAY);
@@ -225,30 +136,6 @@ final class UsageStatsReader {
             result.add(items);
         }
         return result;
-    }
-
-    private static void sortAndTrim(List<UsageDay.Item> items) {
-        Collections.sort(items, new Comparator<UsageDay.Item>() {
-            @Override
-            public int compare(UsageDay.Item a, UsageDay.Item b) {
-                if (a.minutes != b.minutes) {
-                    return a.minutes > b.minutes ? -1 : 1;
-                }
-                return a.pkg.compareTo(b.pkg);
-            }
-        });
-        if (items.size() > UsageAggregator.MAX_APPS) {
-            items.subList(UsageAggregator.MAX_APPS, items.size()).clear();
-        }
-    }
-
-    private static boolean isExcluded(String pkg, List<String> excludes) {
-        for (String excluded : excludes) {
-            if (excluded != null && excluded.equals(pkg)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**

@@ -21,10 +21,128 @@ import { pairingLink, drawPairingCode } from './pairing.js';
 import { sumToday } from './import-steps.js';
 import { actions, describeCheck } from './partner-status.js';
 import { describePhone } from './steps.js';
+import {
+  HOURS, PHASES, barPercent, dailyRanking, describeUsage, formatDuration, hourIcon, hourPhase,
+  phaseLabel, phaseUsage,
+} from './app-usage.js';
 import { quitApp } from './exit-app.js';
 
-const TABS = ['overview', 'week', 'settings', 'pairing', 'import', 'privacy', 'exit'];
-const TAB_LABEL = { overview: '概览', week: '近七天', settings: '设置', pairing: '配对', import: '导入', privacy: '隐私', exit: '退出' };
+const TABS = ['overview', 'week', 'usage', 'settings', 'pairing', 'import', 'privacy', 'exit'];
+const TAB_LABEL = { overview: '概览', week: '近七天', usage: '应用时长', settings: '设置', pairing: '配对', import: '导入', privacy: '隐私', exit: '退出' };
+
+// 九个时段各一张柱顶图标：半夜满月、凌晨残月、清晨日出、上午/中午/下午
+// 三种太阳（晨光 / 当空 / 云影）、傍晚日落、夜晚残月、深夜残月加星。
+// 全部是静态 SVG，不含外部图片，也不把任何动态内容拼进 innerHTML。
+const USAGE_ICONS = {
+  midnight: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="6.1" fill="currentColor"/><circle cx="9.6" cy="10.2" r="1.1" fill="#000" opacity=".16"/><circle cx="14.2" cy="14" r="1.5" fill="#000" opacity=".16"/><circle cx="13.4" cy="8.4" r=".7" fill="#000" opacity=".16"/><circle cx="4" cy="5" r="1" fill="currentColor"/><circle cx="19.6" cy="7" r=".8" fill="currentColor"/></svg>`,
+  predawn: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.9 4.2a6.4 6.4 0 1 0 4.4 10.9A5.4 5.4 0 0 1 14.9 4.2Z" fill="currentColor"/><path d="M5 19h14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="6" cy="6" r=".9" fill="currentColor"/></svg>`,
+  early: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 19h16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M8 19a4 4 0 0 1 8 0Z" fill="currentColor"/><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 5v3M12 5l-1.3 1.3M12 5l1.3 1.3M6.6 12.4l1.4-1.4M17.4 12.4l-1.4-1.4"/></g></svg>`,
+  morning: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4.1" fill="currentColor"/><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 2.4v2.1M12 19.5v2.1M2.4 12h2.1M19.5 12h2.1M5.2 5.2l1.5 1.5M17.3 17.3l1.5 1.5M18.8 5.2l-1.5 1.5M6.7 17.3l-1.5 1.5"/></g></svg>`,
+  noon: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4.9" fill="currentColor"/><circle cx="12" cy="12" r="7.3" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".5"/><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M12 1.8v1.6M12 20.6v1.6M1.8 12h1.6M20.6 12h1.6M4.8 4.8l1.2 1.2M18 18l1.2 1.2M19.2 4.8L18 6M6 18l-1.2 1.2"/></g></svg>`,
+  afternoon: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="10.4" cy="10.4" r="3.7" fill="currentColor"/><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M10.4 2.8v1.9M10.4 16.1v1.9M2.8 10.4h1.9M16.1 10.4h1.9M5 5l1.4 1.4M14.4 14.4L15.8 15.8M15.8 5l-1.4 1.4M6.4 14.4 5 15.8"/></g><path d="M13.2 18h4.6a1.9 1.9 0 0 0 .1-3.8 2.4 2.4 0 0 0-4.4-.7 2 2 0 0 0-.3 4.5Z" fill="currentColor" opacity=".6"/></svg>`,
+  dusk: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 19h16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M8 19a4 4 0 0 1 8 0Z" fill="currentColor"/><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 4v3.4M12 7.4l-1.4-1.4M12 7.4l1.4-1.4M6.4 12.8l1.5-1.5M17.6 12.8l-1.5-1.5"/></g></svg>`,
+  evening: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15.2 3.6a7.6 7.6 0 1 0 4.6 13.6A6.4 6.4 0 0 1 15.2 3.6Z" fill="currentColor"/><circle cx="5.8" cy="6" r="1" fill="currentColor"/></svg>`,
+  latenight: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15.2 3.6a7.6 7.6 0 1 0 4.6 13.6A6.4 6.4 0 0 1 15.2 3.6Z" fill="currentColor"/><circle cx="5.4" cy="5.2" r=".9" fill="currentColor"/><circle cx="8.2" cy="3" r=".6" fill="currentColor"/><circle cx="4" cy="9" r=".6" fill="currentColor"/></svg>`,
+};
+
+function usageIcon(name) {
+  return USAGE_ICONS[name] || USAGE_ICONS.evening;
+}
+
+function usageRankingHtml(usage, ranking) {
+  const head = `<div class="sp-usage-panel-head">
+    <h3>使用排行</h3>
+    <span>占今日总时长 · 共 ${esc(usage.totalMinutes !== null
+      ? usage.totalText
+      : (ranking && ranking.totalMinutes > 0 ? formatDuration(ranking.totalMinutes) : '—'))}</span>
+  </div>`;
+  if (!ranking || (!ranking.items.length && !ranking.other)) {
+    return `<section class="sp-usage-panel sp-usage-rank" aria-label="今日应用使用排行">
+      ${head}
+      <p class="sp-usage-empty">${ranking ? '今日暂无应用使用记录。' : '手机端暂未上报应用排行。'}</p>
+    </section>`;
+  }
+  const rows = ranking.items.map((app) => `<li class="sp-usage-rank-item">
+      <div class="sp-usage-rank-main">
+        <span class="sp-usage-rank-name" title="${esc(app.label)}">${esc(app.label)}</span>
+        <span class="sp-usage-rank-minutes">${app.minutes} 分钟</span>
+        <span class="sp-usage-rank-percent">${app.percent}%</span>
+      </div>
+      <span class="sp-usage-rank-bar" aria-hidden="true"><i style="width:${app.percent}%"></i></span>
+    </li>`);
+  if (ranking.other) {
+    rows.push(`<li class="sp-usage-rank-item is-other">
+      <div class="sp-usage-rank-main">
+        <span class="sp-usage-rank-name">其他应用</span>
+        <span class="sp-usage-rank-minutes">${ranking.other.minutes} 分钟</span>
+        <span class="sp-usage-rank-percent">${ranking.other.percent}%</span>
+      </div>
+      <span class="sp-usage-rank-bar" aria-hidden="true"><i style="width:${ranking.other.percent}%"></i></span>
+    </li>`);
+  }
+  return `<section class="sp-usage-panel sp-usage-rank" aria-label="今日应用使用排行">
+    ${head}
+    <ol class="sp-usage-rank-list">${rows.join('')}</ol>
+  </section>`;
+}
+
+function usagePhasesHtml(usage, phases) {
+  const head = `<div class="sp-usage-panel-head">
+    <h3>各时段应用</h3>
+    <span>占比按各时段总时长 · 前 8 名外为其他</span>
+  </div>`;
+  if (!Array.isArray(phases)) {
+    return `<section class="sp-usage-panel sp-usage-phase-details" aria-label="各时段应用详情">
+      ${head}
+      <p class="sp-usage-empty">手机端暂未上报逐小时应用明细。</p>
+    </section>`;
+  }
+  if (!phases.some((phase) => phase.minutes > 0 || phase.apps.length || phase.other)) {
+    return `<section class="sp-usage-panel sp-usage-phase-details" aria-label="各时段应用详情">
+      ${head}
+      <p class="sp-usage-empty">今天还没有应用使用记录。</p>
+    </section>`;
+  }
+  const cards = phases.map((phase) => {
+    const rows = phase.apps.map((app) => `<li>
+        <span class="sp-usage-phase-app-name" title="${esc(app.label)}">${esc(app.label)}</span>
+        <span class="sp-usage-phase-app-minutes">${app.minutes} 分钟</span>
+        <span class="sp-usage-phase-app-percent">${app.percent}%</span>
+      </li>`);
+    if (phase.other) {
+      rows.push(`<li class="is-other">
+        <span class="sp-usage-phase-app-name">其他</span>
+        <span class="sp-usage-phase-app-minutes">${phase.other.minutes} 分钟</span>
+        <span class="sp-usage-phase-app-percent">${phase.other.percent}%</span>
+      </li>`);
+    }
+    const from = String(phase.from).padStart(2, '0');
+    const to = String(phase.to + 1).padStart(2, '0');
+    return `<article class="sp-usage-phase-card is-${phase.key}">
+      <header>
+        <strong>${phase.label}</strong>
+        <span>${from}–${to} · ${phase.minutes} 分钟</span>
+      </header>
+      ${rows.length
+        ? `<ul class="sp-usage-phase-apps">${rows.join('')}</ul>`
+        : '<p class="sp-usage-empty">暂无使用</p>'}
+    </article>`;
+  }).join('');
+  return `<section class="sp-usage-panel sp-usage-phase-details" aria-label="各时段应用详情">
+    ${head}
+    <div class="sp-usage-phase-grid">${cards}</div>
+  </section>`;
+}
+
+function renderUsageDetail(usage) {
+  if (usage.state === 'none') {
+    return `<p class="sp-usage-detail-empty">手机端同步应用时长后，这里会直接显示使用排行和各时段应用。</p>`;
+  }
+  return `<div class="sp-usage-detail">
+    ${usageRankingHtml(usage, dailyRanking(usage))}
+    ${usagePhasesHtml(usage, phaseUsage(usage))}
+  </div>`;
+}
 
 function esc(s) {
   return String(s).replace(/[&<>"']/g, (ch) => ({
@@ -86,6 +204,7 @@ export function createScreenPanel({ onClose, onQuit, getAction, getPlantProgress
     const streak = getStreak?.() ?? 0;
     const calibrated = state?.capabilities_ready?.calibrated;
     const stepView = describePhone(phone);
+    const usage = describeUsage(phone);
     const plant = getPlantProgress?.();
     const growthNote = !plant ? '同步步数后开始养成' : plant.remaining
       ? `再走 ${plant.remaining.toLocaleString()} 步可${plant.next === '小苗' ? '长成小苗' : plant.next}`
@@ -127,6 +246,9 @@ export function createScreenPanel({ onClose, onQuit, getAction, getPlantProgress
         sittingText !== null
           ? `起身 ${esc(String(Number(st.standup_count) || 0))} 次${sinceHms ? ` · 自 ${esc(sinceHms)} 统计` : ''}`
           : '暂无久坐记录'],
+      ['今日手机应用时长',
+        usage.totalMinutes === null ? '总时长：—' : `总时长：${esc(usage.totalText)}`,
+        esc(usage.note)],
     ];
     bodyEl.innerHTML = `
       <section class="sp-recap">
@@ -278,6 +400,77 @@ export function createScreenPanel({ onClose, onQuit, getAction, getPlantProgress
       bodyEl.innerHTML = '<p class="sp-error">暂时无法读取本机记录。</p><button class="sp-btn" type="button">重新读取</button>';
       bodyEl.querySelector('button').onclick = renderWeek;
     }
+  }
+
+  async function renderUsage() {
+    const request = revision;
+    bodyEl.innerHTML = '<p class="sp-loading">正在读取手机应用时长…</p>';
+    let state;
+    try {
+      const response = await fetch('/api/state', { cache: 'no-store' });
+      if (!response.ok) throw new Error();
+      state = await response.json();
+    } catch {
+      if (request !== revision) return;
+      bodyEl.innerHTML = '<p class="sp-error">暂时无法读取手机应用时长。</p><button class="sp-btn" type="button">重新读取</button>';
+      bodyEl.querySelector('button').onclick = renderUsage;
+      return;
+    }
+    if (request !== revision) return;
+
+    const usage = describeUsage(state.phone ?? null);
+    const total = usage.totalMinutes === null ? '—' : usage.totalText;
+    const phaseRow = PHASES.map((phase) => {
+      const span = phase.to - phase.from + 1;
+      return `<span class="sp-usage-phase is-${phase.key}" style="grid-column:${phase.from + 1} / span ${span}">${phase.label}</span>`;
+    }).join('');
+    const columns = Array.from({ length: HOURS }, (_, hour) => {
+      const minutes = usage.hourly ? usage.hourly[hour] : null;
+      const phase = hourPhase(hour);
+      const icon = hourIcon(hour);
+      const percent = barPercent(minutes);
+      const bar = percent === null
+        ? ''
+        : `<div class="sp-usage-bar" style="height:${percent}%"></div>`;
+      const clock = String(hour).padStart(2, '0');
+      const phaseName = phaseLabel(phase);
+      const title = minutes === null
+        ? `${clock} 时 · ${phaseName} · 暂无数据`
+        : `${clock} 时 · ${phaseName} · ${minutes} 分钟`;
+      return `<div class="sp-usage-col is-${phase}" title="${title}">
+        <span class="sp-usage-icon">${usageIcon(icon)}</span>
+        <span class="sp-usage-track" aria-hidden="true">${bar}</span>
+      </div>`;
+    }).join('');
+    // 时间轴刻度落在柱子的交界处：0、3、6、8、11、14、17、19、22、24 时，
+    // 正好是九段的起止边界；柱子本身表示 [i, i+1) 这一小时。
+    const axis = [...PHASES.map((phase) => phase.from), HOURS].map((hour) => {
+      const percent = (hour / HOURS) * 100;
+      const onLight = hour >= 8 && hour <= 17;
+      const edge = hour === 0 ? ' is-start' : hour === HOURS ? ' is-end' : '';
+      return `<span class="sp-usage-tick ${onLight ? 'on-light' : 'on-dark'}${edge}" style="left:${percent}%">${String(hour).padStart(2, '0')}</span>`;
+    }).join('');
+    const chartNote = usage.hourly
+      ? '每根柱子是一小时内的手机使用分钟数，满格 60 分钟。'
+      : usage.totalMinutes !== null
+        ? '手机端未提供每小时分布，只显示今日总时长。'
+        : '手机端同步应用时长后，这里会显示 24 小时柱状图。';
+    bodyEl.innerHTML = `
+      <section class="sp-usage" aria-label="今日手机应用时长">
+        <div class="sp-usage-head">
+          <p class="sp-usage-kicker">今日手机应用时长</p>
+          <p class="sp-usage-total">${esc(total)}</p>
+          <p class="sp-usage-sub">${esc(usage.note)}</p>
+        </div>
+        <div class="sp-usage-chart" role="img" aria-label="今日 24 小时手机使用时长柱状图：${usage.totalMinutes === null ? '暂无数据' : esc(total)}">
+          <div class="sp-usage-phases" aria-hidden="true">${phaseRow}</div>
+          <div class="sp-usage-cols">${columns}</div>
+          <div class="sp-usage-axis" aria-hidden="true">${axis}</div>
+        </div>
+        <p class="sp-usage-note">${esc(chartNote)}</p>
+        ${renderUsageDetail(usage)}
+      </section>
+    `;
   }
 
   function renderExit() {
@@ -466,6 +659,7 @@ export function createScreenPanel({ onClose, onQuit, getAction, getPlantProgress
     });
     if (tab === 'overview') renderOverview();
     else if (tab === 'week') renderWeek();
+    else if (tab === 'usage') renderUsage();
     else if (tab === 'settings') renderSettings();
     else if (tab === 'pairing') renderPairing();
     else if (tab === 'import') renderImport();

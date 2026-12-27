@@ -22,13 +22,20 @@ import java.util.Map;
  *   <li>16 SCREEN_NON_INTERACTIVE（灭屏）</li>
  * </ul>
  *
+ * <p><b>为什么按「每个包各自成对」计时，而不是维护一个「当前前台是谁」的单一游标</b>：
+ * 单一游标默认「同一时刻只有一个应用在前台」。但实测iQOO/OriginOS 上玩《王者荣耀》时
+ * 经常出现小窗/分屏/游戏助手共存的多 RESUMED 场景：王者先 RESUMED，随后抖音又 RESUMED，
+ * 单一游标立刻把王者的段落收尾并改记抖音；王者一直没离开前台、系统也不再给它补发 RESUMED，
+ * 等它最后 PAUSED 时因为「当前不是它」被直接忽略——实测一天玩 4 个多小时的王者只记了
+ * 26 分钟。系统「使用统计」是按应用逐个累计前台时长的，多个窗口同时可见时各自都算，
+ * 所以这里也改成：**每个包各自维护自己的 RESUMED→PAUSED 区间，互不干扰**。
+ *
  * <p><b>为什么必须处理灭屏事件</b>：屏幕熄灭时，系统往往不会立刻给前台应用发 PAUSED，
  * 而是等解锁后才补发。如果不把「灭屏」当作一次收尾，锁屏一整晚的时间会被算进最后
- * 那个应用，出现「微信 8 小时」这种明显虚高的数字。
+ * 那个应用，出现「微信 8 小时」这种明显虚高的数字。灭屏时把所有仍开着的包一起收尾。
  *
- * <p><b>为什么桌面/系统界面的事件要跳过</b>：它们一 RESUMED 就把真实应用那段收尾，
- * 而系统界面（通知横幅、游戏助手、低电量弹窗）之后不会让游戏重新 RESUMED，
- * 剩下时间就永久丢掉了——实测「玩 30 分钟只记 10 分钟」。
+ * <p><b>为什么桌面/系统界面要跳过</b>：它们常年在前台，计入排行会让第一名永远是桌面；
+ * 按包独立计时后，跳过它们只是不计它们自己的会话，不会再把真实应用的段落打断。
  */
 public final class UsageAggregator {
 
@@ -168,50 +175,90 @@ public final class UsageAggregator {
         });
 
         Map<String, Long> perPkgMs = new HashMap<>();
-        String openPkg = null;
-        long openSince = 0L;
+        // 每个包自己当前开着的那段会话的起点：包名 -> RESUMED 时刻
+        Map<String, Long> openSince = new HashMap<>();
+        int maskResumed = 1;
+        int maskPaused = 2;
 
-        for (Event e : sorted) {
-            if (e.ts >= end) {
+        int i = 0;
+        while (i < sorted.size()) {
+            long ts = sorted.get(i).ts;
+            if (ts >= end) {
                 break; // 之后的事件都在窗口外
             }
-            // 桌面 / 系统界面 / 本应用不参与「谁在前台」这个游标。
-            // 否则它们一 RESUMED 就把真实应用那一段提前收尾；而系统界面（通知横幅、
-            // 游戏助手、低电量弹窗）一直待在前台，不会给被打断的应用重新发 RESUMED，
-            // 于是剩下的时间永久丢失——这就是「实际玩 30 分钟只记 10 分钟」的主因。
-            if (e.type != TYPE_SCREEN_OFF && isExcluded(e.pkg, excludePkgs)) {
+            // 同一毫秒的事件先归成一组：同包同时出现 RESUMED+PAUSED（应用内切页面/多窗口
+            // 重复回调）要当作「会话延续」，不能误把会话收尾掉。
+            Map<String, Integer> group = new HashMap<>();
+            boolean screenOff = false;
+            int j = i;
+            while (j < sorted.size() && sorted.get(j).ts == ts) {
+                Event e = sorted.get(j);
+                j++;
+                if (e.type == TYPE_SCREEN_OFF) {
+                    // 灭屏是全局事件：不论包名、不论是否排除，都算收尾信号
+                    screenOff = true;
+                    continue;
+                }
+                if (e.pkg == null || isExcluded(e.pkg, excludePkgs)) {
+                    // 桌面 / 系统界面 / 本应用：不参与计时，也不打断别人的会话
+                    continue;
+                }
+                if (e.type == TYPE_RESUMED) {
+                    Integer prev = group.get(e.pkg);
+                    group.put(e.pkg, (prev == null ? 0 : prev) | maskResumed);
+                } else if (e.type == TYPE_PAUSED) {
+                    Integer prev = group.get(e.pkg);
+                    group.put(e.pkg, (prev == null ? 0 : prev) | maskPaused);
+                }
+            }
+            i = j;
+
+            long clampedTs = Math.max(ts, start);
+            if (screenOff) {
+                // 灭屏：所有仍开着的会话一起在灭屏时刻收尾
+                List<String> open = new ArrayList<>(openSince.keySet());
+                for (String pkg : open) {
+                    Long since = openSince.remove(pkg);
+                    if (since != null) {
+                        addSession(perPkgMs, hourly, hourPkgs, start, end, buckets,
+                                pkg, since, clampedTs, excludePkgs);
+                    }
+                }
                 continue;
             }
-            long ts = Math.max(e.ts, start);
 
-            if (e.type == TYPE_RESUMED) {
-                if (openPkg != null) {
-                    // 上一个应用没有收到 PAUSED 就切走了：算到此刻为止
-                    addSession(perPkgMs, hourly, hourPkgs, start, end, buckets,
-                            openPkg, openSince, ts, excludePkgs);
-                }
-                openPkg = e.pkg;
-                openSince = ts;
-            } else if (e.type == TYPE_PAUSED) {
-                if (openPkg != null && openPkg.equals(e.pkg)) {
-                    addSession(perPkgMs, hourly, hourPkgs, start, end, buckets,
-                            openPkg, openSince, ts, excludePkgs);
-                    openPkg = null;
-                }
-            } else if (e.type == TYPE_SCREEN_OFF) {
-                if (openPkg != null) {
-                    // 灭屏视为收尾，否则锁屏时间会被算进最后一个应用
-                    addSession(perPkgMs, hourly, hourPkgs, start, end, buckets,
-                            openPkg, openSince, ts, excludePkgs);
-                    openPkg = null;
+            for (Map.Entry<String, Integer> entry : group.entrySet()) {
+                String pkg = entry.getKey();
+                int mask = entry.getValue();
+                boolean resumed = (mask & maskResumed) != 0;
+                boolean paused = (mask & maskPaused) != 0;
+                Long since = openSince.get(pkg);
+
+                if (since != null) {
+                    if (resumed && paused) {
+                        // 同一毫秒内 RESUMED+PAUSED：应用内切换界面，会话不断
+                        continue;
+                    }
+                    if (paused) {
+                        openSince.remove(pkg);
+                        addSession(perPkgMs, hourly, hourPkgs, start, end, buckets,
+                                pkg, since, clampedTs, excludePkgs);
+                    }
+                    // 只有 RESUMED、本来就开着：重复回调，保持原起点
+                } else {
+                    if (resumed) {
+                        // 含「同毫秒 PAUSED+RESUMED 且此前没开着」：视为此刻重新进入前台
+                        openSince.put(pkg, clampedTs);
+                    }
+                    // 只有 PAUSED、没有对应的 RESUMED：脏数据，忽略
                 }
             }
         }
 
-        // 窗口末尾仍未收尾（应用还在前台）：算到 end
-        if (openPkg != null) {
+        // 窗口末尾仍未收尾（应用还在前台）：所有开着的会话都算到 end
+        for (Map.Entry<String, Long> entry : openSince.entrySet()) {
             addSession(perPkgMs, hourly, hourPkgs, start, end, buckets,
-                    openPkg, openSince, end, excludePkgs);
+                    entry.getKey(), entry.getValue(), end, excludePkgs);
         }
 
         long totalMs = 0L;
@@ -232,8 +279,8 @@ public final class UsageAggregator {
         // 桶内累加时用的是毫秒（切分才准），对外统一换成「分钟」，
         // 否则调用方拿毫秒当分钟画图，柱子比例会整体失真。
         long[] hourlyMinutes = new long[buckets];
-        for (int i = 0; i < buckets; i++) {
-            hourlyMinutes[i] = hourly[i] / 60000L;
+        for (int k = 0; k < buckets; k++) {
+            hourlyMinutes[k] = hourly[k] / 60000L;
         }
 
         return new DayStats(totalMs / 60000L, hourlyMinutes,

@@ -81,7 +81,7 @@ def create_app(token: str) -> FastAPI:
             "steps": phone.steps,
             "updated_ts": phone.updated_ts,
             "source": phone.source,
-            "dedup_keys": list(getattr(phone, "_last_by_device", {}).keys()),
+            "dedup_keys": sorted({key[0] for key in phone._recent}),
         }
 
     @app.websocket("/ws")

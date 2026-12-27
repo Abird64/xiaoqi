@@ -31,7 +31,7 @@ reminder:
   standup_sec: 1800          # 30 分钟久坐起身
 
 phone:
-  token: ""                  # 留空 = 启动生成并打印/出二维码
+  token: "WzQ_ms1_RpSEZaG65WxkDg"  # 固定当前配对令牌，重启后端后手机不需要重新配对
   dedup_window_sec: 60       # 幂等窗口
   stale_sec: 900             # 超过 15 分钟未更新 → stale=true
 

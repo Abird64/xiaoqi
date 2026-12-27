@@ -32,13 +32,15 @@ npm run dev       # http://localhost:5173
 
 | 物件 | 功能 | 链路 |
 |---|---|---|
-| 显示器 | 应用浮窗（居中浮窗 + 电脑边框，不再投影贴屏 mesh）：概览 / 近七天 / 设置 / 配对 / 导入 / 隐私 / 退出 | `GET /api/state`、`GET /api/settings`、`POST /api/settings`、`GET /api/token`、`POST /api/token/reset`、`GET /api/history`、`POST /api/shutdown` |
+| 显示器 | 应用浮窗（居中浮窗 + 电脑边框，不再投影贴屏 mesh）：概览 / 近七天 / 应用时长 / 设置 / 配对 / 导入 / 隐私 / 退出 | `GET /api/state`、`GET /api/settings`、`POST /api/settings`、`GET /api/token`、`POST /api/token/reset`、`GET /api/history`、`POST /api/shutdown` |
 | 镜子 | 真机本机镜像预览、首次自动抽检和手动补拍，模拟模式重置合成校准 | `POST /api/sitting/check` 或 `POST /api/calibration/reset` |
 | 健康卡片的隐私按钮 | 隐私状态快捷浮卡 | 静态口径说明 |
 | 日历本 | 当日健康概览（推近看卡面 + 念步数/喝水） | WS phone/drink 快照 |
 | 水杯 | 点开**数据卡**（今日喝水 + 上次时间），卡内「记一杯」才上报（点击≠记录） | `POST /api/ingest/drink` |
 
 「近七天」从 `GET /api/history/daily` 读取东八区每日步数、饮水杯数和坐姿抽检次数。模拟姿态不算抽检。
+
+「应用时长」从 `/api/state` 的 `phone` 快照读取手机端上报的 `screen_minutes`（当日累计）、`screen_hourly`（24 个小时桶）、`top_apps`（当日排行）和 `hour_apps`（逐小时应用明细），画成 24 小时柱状图并直接展开使用排行和各时段应用：背景按**半夜 00–03、凌晨 03–06、清晨 06–08、上午 08–11、中午 11–14、下午 14–17、傍晚 17–19、夜晚 19–22、深夜 22–24**九段做自然天空过渡（清晨鱼肚白、上午暖阳、正午最亮、下午介于上午与正午、傍晚夕阳蓝调）；柱顶图标同时切换满月 / 残月 / 日出 / 太阳 / 日落 / 星月，上方有九段标签，底部时间刻度落在柱子的交界处（00 / 03 / 06 / 08 / 11 / 14 / 17 / 19 / 22 / 24）。概览的「今日手机应用时长」卡片共用同一份判定。手机未授权「使用情况访问权限」、没上报或数据已过期时显示「—」/「待同步」，不补 0。
 
 电脑设置只提交改动的字段，保存在本机 SQLite 中。未改动项沿用启动配置。摄像头开关需要重启后端，且受配置文件的摄像头和抽检开关约束。
 
@@ -155,7 +157,26 @@ test/                steps / live 的 node 逻辑测试（不依赖浏览器）
   | `offline` | WS 断开 | 保留最后数值，note 变「连接中断」 |
 - **两个呈现位**：左下 HUD 步数卡（伙伴状态卡上方，`隐形` 模式下一起隐藏）；挂历正面的卡面（`scene/calendarFace.js`，CanvasTexture 贴在 z=0.0144，压在日历格子之上、让开月份带）。文字走贴图而不是 HTML 覆盖层——后者只能贴屏幕坐标，镜头一动就穿帮。
 - **刷新节奏**：收到帧渲染一次，另外每 10s 兜底重渲染——「N 分钟前」和 15 分钟老化不会因为没新帧就不动。
-- **测试**：`npm test`（`node --test`）。若环境不允许 `node --test` 起子进程，逐文件跑 `node test/steps.test.mjs`、`node test/live.test.mjs` 即可，两套都不碰浏览器与真实网络。
+- **测试**：`npm test`（`node --test`）。若环境不允许 `node --test` 起子进程，逐文件跑 `node test/steps.test.mjs`、`node test/live.test.mjs`、`node test/app-usage.test.mjs` 即可，都不碰浏览器与真实网络。
+
+### 手机应用时长（应用时长标签）
+
+数据链：Android `UsageStatsManager` → 随 `POST /api/ingest/health` 上报
+`screen_minutes` / `screen_hourly` / `top_apps`（最多 8 条、带应用显示名） /
+`hour_apps`（24 小时应用明细，每小时最多 8 条）→ 后端 `phone` 快照 → WS `hello`/`state`
+与 `GET /api/state`。手机端未开启使用情况权限时不带这些字段，电脑端保持「无数据」。
+
+- 纯函数在 `src/app-usage.js`：总时长格式、24 小时校验、九个时段（`PHASES`）、柱高换算
+  （满格 60 分钟）、当日排行（`dailyRanking`）和各时段应用（`phaseUsage`）。
+- 渲染在 `screen-panel.js` 的 `renderUsage()`：柱顶图标固定在同一水平线，背景从左侧
+  「半夜」连续过渡到右侧「深夜」；背景色彩、柱顶图标、时段标签三者共用 `PHASES` 的
+  同一份小时区间，不会出现「标签写上午、背景还在凌晨」的错位。
+- 柱状图下方**直接展开**两块信息，不需要点柱子：
+  - **使用排行**：当日排行应用 + 分钟数 + 占今日总时长百分比；未进入前 8 名的合成「其他应用」。
+  - **各时段应用**：九段逐段列出应用 + 分钟数 + 占该时段总时长百分比；前 8 名之外合成「其他」。
+    数据由 `hour_apps` 按小时合并到 `PHASES` 的时段，百分比分母是该时段的小时柱之和。
+- 概览新增「今日手机应用时长」卡片；`describeUsage()` 同时被概览与「应用时长」标签使用，
+  同一份快照不会在两处得到不同结论。
 
 ## 坐标约定（加任何东西都按这个来）
 
