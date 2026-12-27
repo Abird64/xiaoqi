@@ -10,6 +10,8 @@ export default defineConfig({
   server: {
     host: '0.0.0.0', // 局域网可见：M3-5 要真手机访问
     port: 5173,
+    // node --test 会在 test/ 下建临时目录；不忽略时文件监听器会因 EBUSY 让 dev server 退出。
+    watch: { ignored: ['**/test/**'] },
     proxy: {
       '/api': { target: BACKEND, changeOrigin: true },
       '/ws': { target: BACKEND.replace(/^http/, 'ws'), ws: true },

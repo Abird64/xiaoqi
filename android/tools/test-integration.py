@@ -191,8 +191,11 @@ def java_harness(*args: str, timeout: float = 20.0) -> tuple[int, str]:
 
 
 def push(base: str, steps: int, device: str,
-         token: str = TOKEN) -> tuple[int, str]:
-    return java_harness("push", base, token, str(steps), device)
+         token: str = TOKEN, ts: int | None = None) -> tuple[int, str]:
+    args = ["push", base, token, str(steps), device]
+    if ts is not None:
+        args.append(str(ts))
+    return java_harness(*args)
 
 
 async def websocket_scenario(base: str) -> None:
@@ -264,13 +267,22 @@ def main() -> int:
 
         asyncio.run(websocket_scenario(base))
 
-        # 同一 device 60 秒内重复上报 → 真实 PhoneIngest 幂等
+        # 同一 device 60 秒内步数变化 → 立即接受（协议 §4 规则 1）
         code, output = push(base, 1300, "android-int-ws")
-        check("60 秒内同设备重复上报返回 ok", code == 0, output)
-        check("重复上报被标记 deduped=true", "DEDUPED=true" in output, output)
+        check("同设备步数变化立即接受", code == 0 and "DEDUPED=false" in output, output)
         code, state = http_json(base, "/api/state")
-        check("幂等丢弃后服务端仍为 1234",
-              state.get("phone", {}).get("steps") == 1234, str(state.get("phone")))
+        check("步数变化后服务端为 1300",
+              state.get("phone", {}).get("steps") == 1300, str(state.get("phone")))
+
+        # 同一设备、同一采集时间的重试 → 真实 PhoneIngest 幂等
+        retry_ts = int(time.time() * 1000)
+        code, output = push(base, 1300, "android-int-ws", ts=retry_ts)
+        check("同设备重试首次接受", code == 0 and "DEDUPED=false" in output, output)
+        code, output = push(base, 1300, "android-int-ws", ts=retry_ts)
+        check("同设备同时间重试被幂等", code == 0 and "DEDUPED=true" in output, output)
+        code, state = http_json(base, "/api/state")
+        check("幂等后服务端仍为 1300",
+              state.get("phone", {}).get("steps") == 1300, str(state.get("phone")))
 
         # 换设备立刻上报 → 接受，验证只前进/取最大值
         code, output = push(base, 1500, "android-int-second")
@@ -284,6 +296,39 @@ def main() -> int:
               str(debug))
         check("device_id 进入真实后端去重表",
               "android-int-second" in debug.get("dedup_keys", []), str(debug))
+
+        # 手机应用时长：与步数同一次上报 → 进入 phone 快照
+        hourly = [0] * 24
+        hourly[9] = 18
+        code, body = http_json(
+            base, "/api/ingest/health", method="POST", token=TOKEN,
+            body={"steps": 1700, "ts": int(time.time() * 1000),
+                  "source": "android-app", "device_id": "android-int-usage",
+                  "screen_minutes": 42, "screen_hourly": hourly,
+                  "top_apps": [{"pkg": "com.example", "label": "示例应用",
+                                "minutes": 42}],
+                  "hour_apps": [[{"pkg": "com.example", "label": "示例应用",
+                                  "minutes": 18}]] + [[]] * 23,
+                  "usage_source": "events"})
+        check("应用时长上报 200", code == 200 and body.get("ok") is True,
+              str(body))
+        code, state = http_json(base, "/api/state")
+        phone = state.get("phone", {})
+        check("服务端保存 screen_minutes=42", phone.get("screen_minutes") == 42,
+              str(phone))
+        check("服务端保存 24 小时数组", phone.get("screen_hourly") == hourly,
+              str(phone))
+        check("服务端保存 top_apps（含显示名）",
+              phone.get("top_apps") == [{"pkg": "com.example", "label": "示例应用",
+                                         "minutes": 42}],
+              str(phone))
+        check("服务端保存 hour_apps",
+              phone.get("hour_apps", [])[:1] == [[
+                  {"pkg": "com.example", "label": "示例应用", "minutes": 18}]]
+              and len(phone.get("hour_apps", [])) == 24,
+              str(phone))
+        check("服务端保存 usage_source", phone.get("usage_source") == "events",
+              str(phone))
 
         # 错误令牌
         code, output = push(base, 1600, "android-int-bad", token="wrong-token")

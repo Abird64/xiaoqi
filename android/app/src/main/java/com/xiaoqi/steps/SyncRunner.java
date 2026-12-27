@@ -31,7 +31,8 @@ public final class SyncRunner {
                 result = SyncResult.configError("未配置电脑地址或令牌");
             } else {
                 result = SyncClient.push(new SyncConfig(
-                        cfg.baseUrl(), cfg.token(), cfg.deviceId()), steps, now);
+                        cfg.baseUrl(), cfg.token(), cfg.deviceId()),
+                        steps, now, UsageSync.read(app));
             }
             cfg.recordSync(result, steps, now);
             Log.i(TAG, "sync(" + (manual ? "manual" : "auto") + ") steps=" + steps

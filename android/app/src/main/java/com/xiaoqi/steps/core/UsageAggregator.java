@@ -136,16 +136,28 @@ public final class UsageAggregator {
     }
 
     /**
+     * 聚合一整天的数据。旧调用方没有区分「桌面/本应用」和「系统覆盖层」，
+     * 因此默认把 excludePkgs 全当成会结束当前应用的包，保持原有语义。
+     */
+    public static DayStats aggregateDay(List<Event> events, long windowStartMs, long windowEndMs,
+                                        List<String> excludePkgs, int hourCount) {
+        return aggregateDay(events, windowStartMs, windowEndMs, excludePkgs, excludePkgs, hourCount);
+    }
+
+    /**
      * 聚合一整天的数据，包含每小时的总量与每小时的应用明细。
      *
      * @param events        系统事件（顺序不限，内部会排序）
      * @param windowStartMs 当天 00:00 的毫秒时间戳
      * @param windowEndMs   统计终点（一般是「现在」）
-     * @param excludePkgs   要排除的包名（桌面、SystemUI、本应用…）；null 表示不排除
+     * @param excludePkgs   要排除的包名（桌面、SystemUI、本应用、OEM 覆盖层…）；null 表示不排除
+     * @param closingPkgs   excludePkgs 的子集：这些包一出现就代表用户离开了当前应用
+     *                      （桌面、本应用）。其余被排除的是 SystemUI/OEM 覆盖层，不结束当前应用。
      * @param hourCount     小时桶数量（24 表示从 0 点切到 24 点）；传 0 表示不需要小时分布
      */
     public static DayStats aggregateDay(List<Event> events, long windowStartMs, long windowEndMs,
-                                        List<String> excludePkgs, int hourCount) {
+                                        List<String> excludePkgs, List<String> closingPkgs,
+                                        int hourCount) {
         long start = Math.min(windowStartMs, windowEndMs);
         long end = Math.max(windowStartMs, windowEndMs);
         int buckets = Math.max(hourCount, 0);
@@ -170,48 +182,113 @@ public final class UsageAggregator {
         Map<String, Long> perPkgMs = new HashMap<>();
         String openPkg = null;
         long openSince = 0L;
+        // 横屏游戏被通知栏/游戏助手盖住时，系统常常只发 GAME_PAUSED，之后只发
+        // SystemUI 事件而不补 GAME_RESUMED。不能一见到 PAUSED 就收尾：先记为
+        // 「待定暂停」，等下一个真正的事件来决定。
+        long pendingPauseAt = 0L;
+        boolean overlayAfterPause = false;
+        boolean overlayOnTop = false;
 
         for (Event e : sorted) {
             if (e.ts >= end) {
                 break; // 之后的事件都在窗口外
             }
-            // 桌面 / 系统界面 / 本应用不参与「谁在前台」这个游标。
-            // 否则它们一 RESUMED 就把真实应用那一段提前收尾；而系统界面（通知横幅、
-            // 游戏助手、低电量弹窗）一直待在前台，不会给被打断的应用重新发 RESUMED，
-            // 于是剩下的时间永久丢失——这就是「实际玩 30 分钟只记 10 分钟」的主因。
-            if (e.type != TYPE_SCREEN_OFF && isExcluded(e.pkg, excludePkgs)) {
+            long ts = Math.max(e.ts, start);
+            boolean excluded = isExcluded(e.pkg, excludePkgs);
+            boolean closing = excluded && isExcluded(e.pkg, closingPkgs);
+
+            if (e.type == TYPE_SCREEN_OFF) {
+                if (openPkg != null) {
+                    // 有「待定暂停」时按暂停收尾；但如果暂停后已经出现过覆盖层，
+                    // 这段覆盖层时间按开发约定仍归属被覆盖的应用，直到真正灭屏。
+                    long closeAt = pendingPauseAt != 0L
+                            ? (overlayAfterPause ? ts : pendingPauseAt)
+                            : ts;
+                    addSession(perPkgMs, hourly, hourPkgs, start, end, buckets,
+                            openPkg, openSince, closeAt, excludePkgs);
+                    openPkg = null;
+                }
+                pendingPauseAt = 0L;
+                overlayAfterPause = false;
+                overlayOnTop = false;
                 continue;
             }
-            long ts = Math.max(e.ts, start);
+
+            if (excluded) {
+                if (closing) {
+                    // 桌面 / 本应用：用户真的离开了当前应用。
+                    if (openPkg != null) {
+                        long closeAt = pendingPauseAt != 0L
+                                ? (overlayAfterPause ? ts : pendingPauseAt)
+                                : ts;
+                        addSession(perPkgMs, hourly, hourPkgs, start, end, buckets,
+                                openPkg, openSince, closeAt, excludePkgs);
+                        openPkg = null;
+                    }
+                    pendingPauseAt = 0L;
+                    overlayAfterPause = false;
+                    overlayOnTop = false;
+                } else {
+                    // SystemUI / OEM 游戏覆盖层：不能成为「谁在前台」，也不能结束真实应用。
+                    if (e.type == TYPE_RESUMED) {
+                        overlayOnTop = true;
+                        if (openPkg != null && pendingPauseAt != 0L) {
+                            overlayAfterPause = true;
+                        }
+                    } else if (e.type == TYPE_PAUSED) {
+                        overlayOnTop = false;
+                    }
+                }
+                continue;
+            }
 
             if (e.type == TYPE_RESUMED) {
                 if (openPkg != null) {
-                    // 上一个应用没有收到 PAUSED 就切走了：算到此刻为止
-                    addSession(perPkgMs, hourly, hourPkgs, start, end, buckets,
-                            openPkg, openSince, ts, excludePkgs);
+                    if (openPkg.equals(e.pkg)) {
+                        // 同一个应用又回来了：之前那下 PAUSED 是瞬时的，继续累计。
+                        pendingPauseAt = 0L;
+                        overlayAfterPause = false;
+                        overlayOnTop = false;
+                    } else {
+                        // 真正切到了另一个应用。若暂停后出现过系统覆盖层，按约定把
+                        // 覆盖层时间算给上一个应用，收尾到新应用 RESUMED 的时刻。
+                        long closeAt = pendingPauseAt != 0L
+                                ? (overlayAfterPause ? ts : pendingPauseAt)
+                                : ts;
+                        addSession(perPkgMs, hourly, hourPkgs, start, end, buckets,
+                                openPkg, openSince, closeAt, excludePkgs);
+                        openPkg = e.pkg;
+                        openSince = ts;
+                        pendingPauseAt = 0L;
+                        overlayAfterPause = false;
+                        overlayOnTop = false;
+                    }
+                } else {
+                    openPkg = e.pkg;
+                    openSince = ts;
+                    pendingPauseAt = 0L;
+                    overlayAfterPause = false;
+                    overlayOnTop = false;
                 }
-                openPkg = e.pkg;
-                openSince = ts;
             } else if (e.type == TYPE_PAUSED) {
-                if (openPkg != null && openPkg.equals(e.pkg)) {
-                    addSession(perPkgMs, hourly, hourPkgs, start, end, buckets,
-                            openPkg, openSince, ts, excludePkgs);
-                    openPkg = null;
-                }
-            } else if (e.type == TYPE_SCREEN_OFF) {
-                if (openPkg != null) {
-                    // 灭屏视为收尾，否则锁屏时间会被算进最后一个应用
-                    addSession(perPkgMs, hourly, hourPkgs, start, end, buckets,
-                            openPkg, openSince, ts, excludePkgs);
-                    openPkg = null;
+                if (openPkg != null && openPkg.equals(e.pkg) && pendingPauseAt == 0L) {
+                    pendingPauseAt = ts;
+                    overlayAfterPause = overlayOnTop;
                 }
             }
         }
 
-        // 窗口末尾仍未收尾（应用还在前台）：算到 end
+        // 窗口末尾仍未收尾（应用还在前台）：
+        // - 没有待定暂停：算到 end；
+        // - 有待定暂停但没有覆盖层：按暂停收尾；
+        // - 待定暂停后出现过覆盖层：不把这一段丢掉，算到 end。
         if (openPkg != null) {
+            long closeAt = end;
+            if (pendingPauseAt != 0L && !overlayAfterPause) {
+                closeAt = pendingPauseAt;
+            }
             addSession(perPkgMs, hourly, hourPkgs, start, end, buckets,
-                    openPkg, openSince, end, excludePkgs);
+                    openPkg, openSince, closeAt, excludePkgs);
         }
 
         long totalMs = 0L;

@@ -39,6 +39,7 @@ final class UsagePage {
     private TextView subText;
     private TextView chartEmpty;
     private TextView rankingEmpty;
+    private TextView sourceText;
     private HourBarChartView chart;
     private LinearLayout rankingList;
     private Button actionButton;
@@ -124,6 +125,8 @@ final class UsagePage {
         rankCard.addView(Ui.text(activity,
                 "只统计今天；桌面与系统界面已排除，数字与系统「数字健康」会有几分钟差异。",
                 11, Ui.DIM_2), margins(0, 10, 0, 0));
+        sourceText = Ui.text(activity, "", 11, Ui.DIM_2);
+        rankCard.addView(sourceText, margins(0, 4, 0, 0));
         content.addView(rankCard);
         return scroll;
     }
@@ -178,6 +181,7 @@ final class UsagePage {
         rankingList.removeAllViews();
         chart.setData(day.hourlyMinutes, day.currentHour);
         subText.setText("截至 " + clockText());
+        sourceText.setText("");
 
         if (day.state == UsageDay.STATE_NO_ACCESS) {
             setPill("未授权", Ui.AMBER, 0xFF2A2318);
@@ -204,6 +208,9 @@ final class UsagePage {
         setPill("今日", Ui.GREEN, 0xFF1C2A1C);
         totalText.setText(day.totalMinutes > 0L ? durationText(day.totalMinutes) : "0 分钟");
         totalText.setTextColor(day.totalMinutes > 0L ? Ui.GREEN : Ui.DIM);
+        sourceText.setText("daily".equals(day.dataSource)
+                ? "统计来源：系统日桶（总时长与排行）"
+                : "统计来源：事件流兜底（系统日桶对不上今天）");
         actionButton.setText("刷新数据");
 
         if (day.totalMinutes <= 0L) {

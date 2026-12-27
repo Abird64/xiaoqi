@@ -7,7 +7,7 @@ import java.util.Locale;
  *
  * <p>用法：</p>
  * <pre>
- * java -cp ... SyncHarness push &lt;base&gt; &lt;token&gt; &lt;steps&gt; &lt;deviceId&gt;
+ * java -cp ... SyncHarness push &lt;base&gt; &lt;token&gt; &lt;steps&gt; &lt;deviceId&gt; [ts]
  * java -cp ... SyncHarness token &lt;base&gt;
  * java -cp ... SyncHarness health &lt;base&gt;
  * java -cp ... SyncHarness state &lt;base&gt;
@@ -30,8 +30,9 @@ public final class SyncHarness {
                         System.exit(2);
                     }
                     SyncConfig cfg = new SyncConfig(args[1], args[2], args[4]);
-                    SyncResult result = SyncClient.push(cfg, Long.parseLong(args[3]),
-                            System.currentTimeMillis());
+                    long ts = args.length >= 6 ? Long.parseLong(args[5])
+                            : System.currentTimeMillis();
+                    SyncResult result = SyncClient.push(cfg, Long.parseLong(args[3]), ts);
                     System.out.println(String.format(Locale.US,
                             "HTTP=%d OK=%s DEDUPED=%s ERROR=%s MESSAGE=%s",
                             result.httpCode, result.ok, result.deduped,
@@ -74,7 +75,7 @@ public final class SyncHarness {
     }
 
     private static void usage() {
-        System.err.println("usage: SyncHarness push <base> <token> <steps> <deviceId>");
+        System.err.println("usage: SyncHarness push <base> <token> <steps> <deviceId> [ts]");
         System.err.println("       SyncHarness token|health|state <base>");
     }
 }

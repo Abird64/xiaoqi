@@ -53,9 +53,7 @@ def create_app(cfg: Config | None = None, sim: bool = False) -> FastAPI:
         midnight = (now + 28800000) // 86400000 * 86400000 - 28800000
         rows = store.query(midnight, now, "phone", limit=1)
         if rows:
-            saved = rows[0]["payload"]["phone"]
-            phone.steps = saved["steps"]
-            phone.updated_ts = saved.get("updated_ts") or rows[0]["ts"]
+            phone.restore(rows[0]["payload"]["phone"], rows[0]["ts"])
         # 只恢复用户明确保存的字段，未覆盖项仍采用本次启动配置。
         for key, value in store.read_preferences().items():
             plan = settings_plan({key: value})

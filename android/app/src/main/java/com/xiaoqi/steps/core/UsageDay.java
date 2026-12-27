@@ -33,10 +33,12 @@ public final class UsageDay {
     public final int currentHour;
     /** 出错时的短说明；正常时为 null */
     public final String message;
+    /** 今日排行/总时长/top_apps 的来源："daily"（系统日桶）或 "events"（事件流兜底） */
+    public final String dataSource;
 
     private UsageDay(int state, long totalMinutes, long[] hourlyMinutes,
                      List<List<Item>> hourlyApps, List<Item> apps,
-                     int currentHour, String message) {
+                     int currentHour, String message, String dataSource) {
         this.state = state;
         this.totalMinutes = totalMinutes;
         this.hourlyMinutes = hourlyMinutes;
@@ -44,6 +46,7 @@ public final class UsageDay {
         this.apps = apps;
         this.currentHour = currentHour;
         this.message = message;
+        this.dataSource = dataSource;
     }
 
     /** 排行里的一行：包名 + 显示名 + 分钟。图标由界面按包名去取。 */
@@ -69,22 +72,28 @@ public final class UsageDay {
 
     public static UsageDay noAccess(int currentHour) {
         return new UsageDay(STATE_NO_ACCESS, 0L, new long[HOURS_OF_DAY],
-                emptyHourly(), Collections.<Item>emptyList(), currentHour, "未授权");
+                emptyHourly(), Collections.<Item>emptyList(), currentHour, "未授权", null);
     }
 
     public static UsageDay error(String message, int currentHour) {
         String text = (message == null || message.isEmpty()) ? "查询失败" : message;
         return new UsageDay(STATE_ERROR, 0L, new long[HOURS_OF_DAY],
-                emptyHourly(), Collections.<Item>emptyList(), currentHour, text);
+                emptyHourly(), Collections.<Item>emptyList(), currentHour, text, null);
     }
 
     public static UsageDay ok(long totalMinutes, long[] hourlyMinutes,
                              List<Item> apps, int currentHour) {
-        return ok(totalMinutes, hourlyMinutes, null, apps, currentHour);
+        return ok(totalMinutes, hourlyMinutes, null, apps, currentHour, null);
     }
 
     public static UsageDay ok(long totalMinutes, long[] hourlyMinutes,
                              List<List<Item>> hourlyApps, List<Item> apps, int currentHour) {
+        return ok(totalMinutes, hourlyMinutes, hourlyApps, apps, currentHour, null);
+    }
+
+    public static UsageDay ok(long totalMinutes, long[] hourlyMinutes,
+                             List<List<Item>> hourlyApps, List<Item> apps, int currentHour,
+                             String dataSource) {
         long[] hourly = new long[HOURS_OF_DAY];
         if (hourlyMinutes != null) {
             System.arraycopy(hourlyMinutes, 0, hourly, 0,
@@ -105,6 +114,6 @@ public final class UsageDay {
 
         return new UsageDay(STATE_OK, totalMinutes, hourly,
                 Collections.unmodifiableList(hourlyDetail),
-                Collections.unmodifiableList(copy), currentHour, null);
+                Collections.unmodifiableList(copy), currentHour, null, dataSource);
     }
 }

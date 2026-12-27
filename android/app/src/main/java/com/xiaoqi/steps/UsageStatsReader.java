@@ -60,6 +60,14 @@ final class UsageStatsReader {
     /** 系统界面：它常年「前台」，不排除会让排行第一名永远是它 */
     private static final String PKG_SYSTEM_UI = "com.android.systemui";
 
+    /**
+     * 厂商自带的游戏覆盖层。vivo 的「游戏魔盒/游戏助手」是独立包，不在 SystemUI 里；
+     * 不排除时它一 RESUMED 就会把游戏那段收尾，之后游戏没有 RESUMED，剩下的时间丢失。
+     */
+    private static final String[] PKG_GAME_OVERLAYS = {
+            "com.vivo.gamecube", "com.vivo.gamewatch", "com.vivo.gamecast",
+    };
+
     private UsageStatsReader() {
     }
 
@@ -77,6 +85,7 @@ final class UsageStatsReader {
         long now = System.currentTimeMillis();
         long dayStart = dayStartMs(now);
         List<String> excludes = excludePkgs(context);
+        List<String> closing = closingPkgs(context);
         PackageManager pm = context.getPackageManager();
 
         // 系统日桶：今日各应用前台累计（已按桶起点裁到今天）
@@ -88,7 +97,7 @@ final class UsageStatsReader {
             return UsageDay.error("权限被系统收回", currentHour);
         }
         UsageAggregator.DayStats eventStats = UsageAggregator.aggregateDay(
-                events, dayStart, now, excludes, UsageDay.HOURS_OF_DAY);
+                events, dayStart, now, excludes, closing, UsageDay.HOURS_OF_DAY);
         List<List<UsageDay.Item>> hourlyApps = toHourlyItems(eventStats.hourlyApps);
 
         List<UsageDay.Item> items;
@@ -105,7 +114,8 @@ final class UsageStatsReader {
             items = fromEvents;
             total = eventStats.totalMinutes;
         }
-        return UsageDay.ok(total, eventStats.hourlyMinutes, hourlyApps, items, currentHour);
+        return UsageDay.ok(total, eventStats.hourlyMinutes, hourlyApps, items, currentHour,
+                daily != null ? "daily" : "events");
     }
 
     /** 读事件流；返回 null 表示权限/服务异常（与「今天没有事件」区分开）。 */
@@ -262,21 +272,39 @@ final class UsageStatsReader {
         List<String> excludes = new ArrayList<>();
         excludes.add(context.getPackageName());
         excludes.add(PKG_SYSTEM_UI);
+        Collections.addAll(excludes, PKG_GAME_OVERLAYS);
+        excludes.addAll(homePkgs(context));
+        return excludes;
+    }
+
+    /**
+     * 真正代表「用户离开当前应用」的被排除包：桌面与本应用。
+     * SystemUI、厂商游戏覆盖层不算——它们只是盖在应用上，游戏并没有结束。
+     */
+    private static List<String> closingPkgs(Context context) {
+        List<String> closing = new ArrayList<>();
+        closing.add(context.getPackageName());
+        closing.addAll(homePkgs(context));
+        return closing;
+    }
+
+    private static List<String> homePkgs(Context context) {
+        List<String> homes = new ArrayList<>();
         Intent home = new Intent(Intent.ACTION_MAIN);
         home.addCategory(Intent.CATEGORY_HOME);
         try {
-            List<ResolveInfo> homes = context.getPackageManager()
+            List<ResolveInfo> list = context.getPackageManager()
                     .queryIntentActivities(home, PackageManager.MATCH_DEFAULT_ONLY);
-            for (ResolveInfo info : homes) {
+            for (ResolveInfo info : list) {
                 if (info != null && info.activityInfo != null
                         && info.activityInfo.packageName != null) {
-                    excludes.add(info.activityInfo.packageName);
+                    homes.add(info.activityInfo.packageName);
                 }
             }
         } catch (Exception ignored) {
             // 个别 ROM 会限制查询 HOME 候选；退化为只排除 systemui 与本应用
         }
-        return excludes;
+        return homes;
     }
 
     /** 当天 00:00（本地时区）的毫秒时间戳。minSdk 26 起 java.time 可用，不需要 desugaring。 */

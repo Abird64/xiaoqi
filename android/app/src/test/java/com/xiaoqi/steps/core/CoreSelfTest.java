@@ -14,6 +14,10 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -47,6 +51,7 @@ public final class CoreSelfTest {
         testQrRoundTrip();
         testHttpClient();
         testHttpErrors();
+        testUsageAggregatorOverlays();
 
         System.out.println();
         System.out.println("========================================");
@@ -161,6 +166,64 @@ public final class CoreSelfTest {
         String escaped = SyncClient.buildPayload(1, 2, "a\"b\\c\nx");
         yes(escaped.contains("a\\\"b\\\\c\\nx"), "device_id JSON 转义");
         eq(0L, payloadSteps(SyncClient.buildPayload(-5, 2, "x")), "负数步数归零");
+        no(payload.contains("screen_minutes"), "无使用权限时不带应用时长");
+
+        long[] hourly = new long[24];
+        hourly[9] = 18;
+        List<SyncClient.AppUse> top = Arrays.asList(
+                new SyncClient.AppUse("com.a", "微信", 60),
+                new SyncClient.AppUse("com.b", "知乎", 39));
+        List<List<SyncClient.AppUse>> hourApps = new ArrayList<>();
+        for (int h = 0; h < 24; h++) {
+            hourApps.add(h == 9
+                    ? Collections.singletonList(new SyncClient.AppUse("com.a", "微信", 18))
+                    : Collections.<SyncClient.AppUse>emptyList());
+        }
+        SyncClient.Usage usage = new SyncClient.Usage(99, hourly, top, hourApps);
+        String withUsage = SyncClient.buildPayload(3210, 1789526000000L, "android-abc", usage);
+        yes(withUsage.contains("\"screen_minutes\":99"), "payload screen_minutes");
+        yes(withUsage.contains("\"screen_hourly\":[0,0,0,0,0,0,0,0,0,18,0,0,0,0,0,0,0,0,0,0,0,0,0,0]"),
+                "payload screen_hourly 固定 24 项");
+        yes(withUsage.contains("\"top_apps\":[{\"pkg\":\"com.a\",\"label\":\"微信\",\"minutes\":60},"
+                + "{\"pkg\":\"com.b\",\"label\":\"知乎\",\"minutes\":39}]"), "payload top_apps 带显示名");
+        yes(withUsage.contains("\"hour_apps\":["), "payload hour_apps");
+        yes(withUsage.contains("[{\"pkg\":\"com.a\",\"label\":\"微信\",\"minutes\":18}]"),
+                "payload hour_apps 带应用明细和显示名");
+        no(withUsage.contains("usage_source"), "旧调用方不声明 usage_source");
+        SyncClient.Usage dailyUsage = new SyncClient.Usage(99, hourly, top, hourApps, "daily");
+        String withSource = SyncClient.buildPayload(3210, 1789526000000L, "android-abc",
+                dailyUsage);
+        yes(withSource.contains("\"usage_source\":\"daily\""), "payload usage_source");
+        SyncClient.Usage badSource = new SyncClient.Usage(99, hourly, top, hourApps, "bogus");
+        eq("", badSource.usageSource, "未知 usage_source 被清空");
+
+        List<SyncClient.AppUse> topMany = new ArrayList<>();
+        for (int i = 0; i < 9; i++) {
+            topMany.add(new SyncClient.AppUse("com.app" + i, "应用" + i, i + 1));
+        }
+        List<SyncClient.AppUse> nine = new ArrayList<>();
+        for (int i = 0; i < 9; i++) {
+            nine.add(new SyncClient.AppUse("com.hour" + i, "小时应用" + i, i + 1));
+        }
+        List<List<SyncClient.AppUse>> manyHours = new ArrayList<>();
+        for (int h = 0; h < 24; h++) {
+            manyHours.add(h == 0 ? nine : Collections.<SyncClient.AppUse>emptyList());
+        }
+        SyncClient.Usage capped = new SyncClient.Usage(2000, new long[]{1}, topMany, manyHours);
+        eq(1440L, capped.screenMinutes, "screen_minutes 上限");
+        eq(24, capped.screenHourly.length, "screen_hourly 补齐 24 项");
+        eq(8, capped.topApps.size(), "top_apps 最多 8 条");
+        eq(8, capped.hourApps.get(0).size(), "hour_apps 每小时最多 8 条");
+        eq(24, capped.hourApps.size(), "hour_apps 固定 24 个小时");
+        SyncClient.Usage clamped = new SyncClient.Usage(
+                -1, new long[]{99},
+                Collections.singletonList(new SyncClient.AppUse("", "空包名", 5)),
+                Collections.singletonList(
+                        Collections.singletonList(new SyncClient.AppUse("com.a", "", 99))));
+        eq(0L, clamped.screenMinutes, "screen_minutes 不小于 0");
+        eq(60L, clamped.screenHourly[0], "screen_hourly 每小时不超过 60");
+        eq(0, clamped.topApps.size(), "空包名不进入 top_apps");
+        eq(60L, clamped.hourApps.get(0).get(0).minutes, "hour_apps 每小时应用不超过 60");
     }
 
     private static long payloadSteps(String payload) {
@@ -330,6 +393,109 @@ public final class CoreSelfTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    private static void testUsageAggregatorOverlays() {
+        final long m = 60_000L;
+        final String game = "com.tencent.tmgp.sgame";
+        final String systemUi = "com.android.systemui";
+        final List<String> excludes = Arrays.asList(
+                systemUi, "com.vivo.gamecube", "com.launcher", "com.xiaoqi.steps");
+        final List<String> closing = Arrays.asList("com.launcher", "com.xiaoqi.steps");
+
+        // 报告中的现象：游戏被通知栏/游戏助手盖住，系统只发 PAUSED + SystemUI 事件，
+        // 没有补游戏的 RESUMED。不能把这 30 分钟截成 10 分钟。
+        List<UsageAggregator.Event> overlay = new ArrayList<>();
+        overlay.add(new UsageAggregator.Event(0, game, UsageAggregator.TYPE_RESUMED));
+        overlay.add(new UsageAggregator.Event(10 * m, game, UsageAggregator.TYPE_PAUSED));
+        overlay.add(new UsageAggregator.Event(10 * m, systemUi, UsageAggregator.TYPE_RESUMED));
+        overlay.add(new UsageAggregator.Event(10 * m + 1000, systemUi, UsageAggregator.TYPE_PAUSED));
+        UsageAggregator.DayStats withOverlay = UsageAggregator.aggregateDay(
+                overlay, 0, 30 * m, excludes, closing, 1);
+        eq(30L, withOverlay.totalMinutes, "系统覆盖层打断后：总时长不丢");
+        eq(30L, appMinutes(withOverlay, game), "系统覆盖层打断后：游戏时长不丢");
+        no(appMinutes(withOverlay, systemUi) > 0L, "SystemUI 不进入排行");
+
+        // vivo 游戏魔盒是独立包，不在 SystemUI 里；它盖住游戏时也不能把游戏收尾。
+        List<UsageAggregator.Event> vivoOverlay = new ArrayList<>();
+        vivoOverlay.add(new UsageAggregator.Event(0, game, UsageAggregator.TYPE_RESUMED));
+        vivoOverlay.add(new UsageAggregator.Event(10 * m, game, UsageAggregator.TYPE_PAUSED));
+        vivoOverlay.add(new UsageAggregator.Event(10 * m, "com.vivo.gamecube",
+                UsageAggregator.TYPE_RESUMED));
+        UsageAggregator.DayStats fromVivo = UsageAggregator.aggregateDay(
+                vivoOverlay, 0, 30 * m, excludes, closing, 1);
+        eq(30L, appMinutes(fromVivo, game), "vivo 游戏魔盒覆盖：游戏时长不丢");
+        eq(0L, appMinutes(fromVivo, "com.vivo.gamecube"), "vivo 游戏魔盒不进入排行");
+
+        // 待定暂停后出现了系统覆盖层，之后用户又切到另一个真实应用：
+        // 覆盖层时间按约定归属游戏，游戏收尾到新应用 RESUMED。
+        List<UsageAggregator.Event> overlayThenApp = new ArrayList<>();
+        overlayThenApp.add(new UsageAggregator.Event(0, game, UsageAggregator.TYPE_RESUMED));
+        overlayThenApp.add(new UsageAggregator.Event(10 * m, game, UsageAggregator.TYPE_PAUSED));
+        overlayThenApp.add(new UsageAggregator.Event(10 * m, systemUi, UsageAggregator.TYPE_RESUMED));
+        overlayThenApp.add(new UsageAggregator.Event(20 * m, "com.tencent.mm",
+                UsageAggregator.TYPE_RESUMED));
+        UsageAggregator.DayStats appAfterOverlay = UsageAggregator.aggregateDay(
+                overlayThenApp, 0, 30 * m, excludes, closing, 1);
+        eq(20L, appMinutes(appAfterOverlay, game), "覆盖层后切到真实应用：游戏算到新应用 RESUMED");
+        eq(10L, appMinutes(appAfterOverlay, "com.tencent.mm"), "真实应用从 RESUMED 开始算");
+
+        // 待定暂停后用户真的回到桌面：按暂停收尾，不能把桌面时间算给游戏。
+        List<UsageAggregator.Event> home = new ArrayList<>();
+        home.add(new UsageAggregator.Event(0, game, UsageAggregator.TYPE_RESUMED));
+        home.add(new UsageAggregator.Event(10 * m, game, UsageAggregator.TYPE_PAUSED));
+        home.add(new UsageAggregator.Event(10 * m, "com.launcher", UsageAggregator.TYPE_RESUMED));
+        UsageAggregator.DayStats wentHome = UsageAggregator.aggregateDay(
+                home, 0, 30 * m, excludes, closing, 1);
+        eq(10L, wentHome.totalMinutes, "回到桌面：总时长停在暂停点");
+        eq(10L, appMinutes(wentHome, game), "回到桌面：游戏停在暂停点");
+
+        // 没有覆盖层，直接切到另一个真实应用：游戏按暂停点收尾。
+        List<UsageAggregator.Event> switchApp = new ArrayList<>();
+        switchApp.add(new UsageAggregator.Event(0, game, UsageAggregator.TYPE_RESUMED));
+        switchApp.add(new UsageAggregator.Event(10 * m, game, UsageAggregator.TYPE_PAUSED));
+        switchApp.add(new UsageAggregator.Event(12 * m, "com.tencent.mm",
+                UsageAggregator.TYPE_RESUMED));
+        UsageAggregator.DayStats switched = UsageAggregator.aggregateDay(
+                switchApp, 0, 30 * m, excludes, closing, 1);
+        eq(10L, appMinutes(switched, game), "普通切换：游戏按暂停点收尾");
+        eq(18L, appMinutes(switched, "com.tencent.mm"), "普通切换：新应用从 RESUMED 开始算");
+
+        // 游戏自己又 RESUMED（没有别的应用）：按同一段继续，不丢中间。
+        List<UsageAggregator.Event> resumeSame = new ArrayList<>();
+        resumeSame.add(new UsageAggregator.Event(0, game, UsageAggregator.TYPE_RESUMED));
+        resumeSame.add(new UsageAggregator.Event(10 * m, game, UsageAggregator.TYPE_PAUSED));
+        resumeSame.add(new UsageAggregator.Event(12 * m, game, UsageAggregator.TYPE_RESUMED));
+        UsageAggregator.DayStats resumed = UsageAggregator.aggregateDay(
+                resumeSame, 0, 30 * m, excludes, closing, 1);
+        eq(30L, appMinutes(resumed, game), "同一应用 RESUMED：继续累计");
+
+        // 覆盖层后直接灭屏：覆盖层时间归属游戏，直到灭屏。
+        List<UsageAggregator.Event> overlayOff = new ArrayList<>();
+        overlayOff.add(new UsageAggregator.Event(0, game, UsageAggregator.TYPE_RESUMED));
+        overlayOff.add(new UsageAggregator.Event(10 * m, game, UsageAggregator.TYPE_PAUSED));
+        overlayOff.add(new UsageAggregator.Event(10 * m, systemUi, UsageAggregator.TYPE_RESUMED));
+        overlayOff.add(new UsageAggregator.Event(15 * m, systemUi, UsageAggregator.TYPE_SCREEN_OFF));
+        UsageAggregator.DayStats off = UsageAggregator.aggregateDay(
+                overlayOff, 0, 30 * m, excludes, closing, 1);
+        eq(15L, appMinutes(off, game), "覆盖层后灭屏：游戏算到灭屏");
+
+        // 没有覆盖层、也没有后续事件的暂停：按暂停点收尾，避免把整天算给游戏。
+        List<UsageAggregator.Event> barePause = new ArrayList<>();
+        barePause.add(new UsageAggregator.Event(0, game, UsageAggregator.TYPE_RESUMED));
+        barePause.add(new UsageAggregator.Event(10 * m, game, UsageAggregator.TYPE_PAUSED));
+        UsageAggregator.DayStats bare = UsageAggregator.aggregateDay(
+                barePause, 0, 30 * m, excludes, closing, 1);
+        eq(10L, appMinutes(bare, game), "孤立暂停：按暂停点收尾");
+    }
+
+    private static long appMinutes(UsageAggregator.DayStats stats, String pkg) {
+        for (UsageAggregator.AppUsage app : stats.apps) {
+            if (app.pkg.equals(pkg)) {
+                return app.minutes;
+            }
+        }
+        return 0L;
     }
 
     private static void respond(HttpExchange exchange, int code, String body) throws java.io.IOException {
